@@ -19,9 +19,10 @@ export interface Batch {
   ruleKey: string;
   /** Repository path, e.g. `src/functions.js`. */
   file: string;
-  issueKeys: string[];
   issues: BatchIssue[];
 }
+
+export const issueKeys = (batch: Pick<Batch, 'issues'>): string[] => batch.issues.map((i) => i.key);
 
 export type OrderSource = 'scout' | 'fallback';
 
@@ -55,7 +56,7 @@ export function fileSlug(file: string, keepExtension = false): string {
     const ext = path.posix.extname(rel);
     if (ext) rel = rel.slice(0, -ext.length);
   }
-  return rel.replace(/[^A-Za-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'root';
+  return rel.replace(/[^A-Za-z0-9]+/g, '-').replace(/(^-+)|(-+$)/g, '') || 'root';
 }
 
 function isUnderSource(file: string): boolean {
@@ -86,66 +87,78 @@ export function groupIssues(
     throw new RangeError(`maxPerBatch must be a positive integer, got ${maxPerBatch}`);
   }
 
-  const groups = new Map<string, { ruleKey: string; file: string; issues: BatchIssue[] }>();
+  const groups = groupByRuleAndFile(issues, opts.projectKey);
+  const slugs = uniqueSlugs([...new Set(groups.map((g) => g.file))]);
+  const batches = groups.flatMap((g) => splitGroup(g, slugs.get(g.file)!, maxPerBatch));
+  assertUniqueIds(batches);
+  return batches.sort((a, b) => compareText(a.batchId, b.batchId));
+}
+
+interface IssueGroup {
+  ruleKey: string;
+  file: string;
+  issues: BatchIssue[];
+}
+
+function toBatchIssue({ key, line, message }: SonarIssue): BatchIssue {
+  return line === undefined ? { key, message } : { key, line, message };
+}
+
+/** One group per rule and file under src/; a repeated issue key counts once. */
+function groupByRuleAndFile(issues: readonly SonarIssue[], projectKey: string | undefined): IssueGroup[] {
+  const groups = new Map<string, IssueGroup>();
   const seen = new Set<string>();
   for (const issue of issues) {
     if (seen.has(issue.key)) continue;
     seen.add(issue.key);
-    const file = componentPath(issue.component, opts.projectKey);
+    const file = componentPath(issue.component, projectKey);
     if (!isUnderSource(file)) continue;
     const id = `${issue.rule}\u0000${file}`;
-    let group = groups.get(id);
-    if (!group) {
-      group = { ruleKey: issue.rule, file, issues: [] };
-      groups.set(id, group);
-    }
-    const item: BatchIssue = { key: issue.key, message: issue.message };
-    if (issue.line !== undefined) item.line = issue.line;
-    group.issues.push(item);
+    const group = groups.get(id) ?? { ruleKey: issue.rule, file, issues: [] };
+    group.issues.push(toBatchIssue(issue));
+    groups.set(id, group);
   }
+  return [...groups.values()];
+}
 
-  const slugs = uniqueSlugs([...new Set([...groups.values()].map((g) => g.file))]);
-  const batches: Batch[] = [];
-  for (const group of groups.values()) {
-    const rule = shortRule(group.ruleKey);
-    const base = `${rule}__${slugs.get(group.file)}`;
-    const sorted = [...group.issues].sort(byLineThenKey);
-    const parts = Math.ceil(sorted.length / maxPerBatch);
-    for (let p = 0; p < parts; p++) {
-      const chunk = sorted.slice(p * maxPerBatch, (p + 1) * maxPerBatch);
-      batches.push({
-        batchId: parts > 1 ? `${base}__p${p + 1}` : base,
-        rule,
-        ruleKey: group.ruleKey,
-        file: group.file,
-        issueKeys: chunk.map((i) => i.key),
-        issues: chunk,
-      });
-    }
-  }
+/** The batches of one group: its issues in line order, at most `maxPerBatch` each. */
+function splitGroup(group: IssueGroup, slug: string, maxPerBatch: number): Batch[] {
+  const rule = shortRule(group.ruleKey);
+  const base = `${rule}__${slug}`;
+  const sorted = [...group.issues].sort(byLineThenKey);
+  const parts = Math.ceil(sorted.length / maxPerBatch);
+  return Array.from({ length: parts }, (_, p) => ({
+    batchId: parts > 1 ? `${base}__p${p + 1}` : base,
+    rule,
+    ruleKey: group.ruleKey,
+    file: group.file,
+    issues: sorted.slice(p * maxPerBatch, (p + 1) * maxPerBatch),
+  }));
+}
 
+function assertUniqueIds(batches: readonly Batch[]): void {
   const ids = new Set<string>();
   for (const b of batches) {
     if (ids.has(b.batchId)) throw new Error(`Duplicate batch id ${b.batchId}`);
     ids.add(b.batchId);
   }
-  return batches.sort((a, b) => compareText(a.batchId, b.batchId));
 }
 
 /**
  * File slugs, unique per file. Files whose plain slugs collide (e.g.
  * `src/a.js` and `src/a.ts`) keep their extension in the slug.
  */
-function uniqueSlugs(files: string[]): Map<string, string> {
+function uniqueSlugs(files: readonly string[]): Map<string, string> {
+  const plain = new Map(files.map((f) => [f, fileSlug(f)]));
   const count = new Map<string, number>();
-  for (const f of files) count.set(fileSlug(f), (count.get(fileSlug(f)) ?? 0) + 1);
-  return new Map(files.map((f) => [f, (count.get(fileSlug(f)) ?? 0) > 1 ? fileSlug(f, true) : fileSlug(f)]));
+  for (const slug of plain.values()) count.set(slug, (count.get(slug) ?? 0) + 1);
+  return new Map([...plain].map(([file, slug]) => [file, count.get(slug)! > 1 ? fileSlug(file, true) : slug]));
 }
 
 /** Fixed order when the Scout fails: fewest issues first, then by batch id. */
 export function fallbackOrder(batches: readonly Batch[]): Batch[] {
   return [...batches].sort(
-    (a, b) => a.issueKeys.length - b.issueKeys.length || compareText(a.batchId, b.batchId),
+    (a, b) => a.issues.length - b.issues.length || compareText(a.batchId, b.batchId),
   );
 }
 
@@ -211,7 +224,7 @@ export async function loadOrBuildBatches(
 
 /** A plain-text summary of a batches file, for the console. */
 export function summarizeBatches(data: BatchesFile, reused: boolean): string {
-  const issues = data.batches.reduce((n, b) => n + b.issueKeys.length, 0);
+  const issues = data.batches.reduce((n, b) => n + b.issues.length, 0);
   const lines = [
     `${reused ? 'Reused' : 'Wrote'} batches file (created ${data.createdAt})`,
     `${data.batches.length} batches, ${issues} issues under ${batching.sourceDir}` +
@@ -220,9 +233,9 @@ export function summarizeBatches(data: BatchesFile, reused: boolean): string {
     '',
   ];
   const width = Math.max(8, ...data.batches.map((b) => b.batchId.length));
-  data.batches.forEach((b, i) => {
+  for (const [i, b] of data.batches.entries()) {
     const n = String(i + 1).padStart(3);
-    lines.push(`${n}. ${b.batchId.padEnd(width)}  ${String(b.issueKeys.length).padStart(2)} issues  ${b.file}`);
-  });
+    lines.push(`${n}. ${b.batchId.padEnd(width)}  ${String(b.issues.length).padStart(2)} issues  ${b.file}`);
+  }
   return lines.join('\n');
 }

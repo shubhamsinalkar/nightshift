@@ -15,7 +15,6 @@ const b = (batchId: string, n: number, message = 'Prefer `Number.isNaN` over `is
   rule: batchId.split('__')[0]!,
   ruleKey: `javascript:${batchId.split('__')[0]!}`,
   file: 'src/functions.js',
-  issueKeys: Array.from({ length: n }, (_, i) => `${batchId}-${i}`),
   issues: Array.from({ length: n }, (_, i) => ({ key: `${batchId}-${i}`, line: i + 1, message })),
 });
 
@@ -102,7 +101,7 @@ describe('buildOrderPrompt', () => {
       ],
     };
     const prompt = buildOrderPrompt([mixed]);
-    expect(prompt).toBe('Batches (1):\n- S1__a | rule javascript:S1 | src/functions.js | 3 issues | one / two');
+    expect(prompt).toBe('Batches (1):\n- S1__a | rule javascript:S1 | src/functions.js | 4 issues | one / two');
   });
 
   it('truncates long messages to keep the call small', () => {

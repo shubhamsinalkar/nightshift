@@ -15,7 +15,7 @@ export async function buildBatchesFile(
 ): Promise<{ data: BatchesFile; calls: number }> {
   const issues = await opts.sonar.openIssues();
   const grouped = groupIssues(issues, { projectKey: opts.sonar.projectKey });
-  const inBatches = grouped.reduce((n, b) => n + b.issueKeys.length, 0);
+  const inBatches = grouped.reduce((n, b) => n + b.issues.length, 0);
   const ordered = await orderBatches(grouped, opts.ask);
   const data: BatchesFile = {
     version: 1,

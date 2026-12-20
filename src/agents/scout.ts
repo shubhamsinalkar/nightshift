@@ -1,5 +1,5 @@
 import { agent, createOmega, createProviderFromModel, OmegaStructuredOutputError } from '@future-agi/omega-core';
-import { applyOrder, type Batch, fallbackOrder, type OrderSource } from '../batches.ts';
+import { applyOrder, type Batch, fallbackOrder, issueKeys, type OrderSource } from '../batches.ts';
 import { models } from '../config.ts';
 import type { TriageTag, TriageVerdict } from '../ledger.ts';
 import type { Logger } from '../log.ts';
@@ -56,7 +56,7 @@ export function buildOrderPrompt(batches: readonly Batch[]): string {
     const messages = [...new Set(b.issues.map((i) => i.message))]
       .slice(0, MAX_MESSAGES_PER_BATCH)
       .map((m) => (m.length > MAX_MESSAGE_CHARS ? `${m.slice(0, MAX_MESSAGE_CHARS - 1)}…` : m));
-    return `- ${b.batchId} | rule ${b.ruleKey} | ${b.file} | ${b.issueKeys.length} issues | ${messages.join(' / ')}`;
+    return `- ${b.batchId} | rule ${b.ruleKey} | ${b.file} | ${b.issues.length} issues | ${messages.join(' / ')}`;
   });
   return `Batches (${batches.length}):\n${lines.join('\n')}`;
 }
@@ -186,6 +186,7 @@ export function buildTriagePrompt(input: TriageInput): string {
 }
 
 export function triageSchema(batch: Batch): Record<string, unknown> {
+  const keys = issueKeys(batch);
   return {
     type: 'object',
     properties: {
@@ -194,15 +195,15 @@ export function triageSchema(batch: Batch): Record<string, unknown> {
         items: {
           type: 'object',
           properties: {
-            issueKey: { type: 'string', enum: batch.issueKeys },
+            issueKey: { type: 'string', enum: keys },
             verdict: { type: 'string', enum: [...VERDICTS] },
             reason: { type: 'string' },
           },
           required: ['issueKey', 'verdict', 'reason'],
           additionalProperties: false,
         },
-        minItems: batch.issueKeys.length,
-        maxItems: batch.issueKeys.length,
+        minItems: keys.length,
+        maxItems: keys.length,
       },
     },
     required: ['tags'],
@@ -214,10 +215,11 @@ export function triageSchema(batch: Batch): Record<string, unknown> {
 export function parseTriageAnswer(value: unknown, batch: Batch): TriageTag[] {
   const tags = (value as { tags?: unknown } | null)?.tags;
   if (!Array.isArray(tags)) throw new Error('Scout answer has no "tags" array');
+  const keys = issueKeys(batch);
   const byKey = new Map<string, TriageTag>();
   for (const raw of tags as unknown[]) {
     const t = raw as Partial<TriageTag> | null;
-    if (!t || typeof t.issueKey !== 'string' || !batch.issueKeys.includes(t.issueKey)) {
+    if (!t || typeof t.issueKey !== 'string' || !keys.includes(t.issueKey)) {
       throw new Error(`Scout tagged an unknown issue: ${String(t?.issueKey)}`);
     }
     if (!VERDICTS.includes(t.verdict as TriageVerdict)) throw new Error(`Bad verdict for ${t.issueKey}: ${String(t.verdict)}`);
@@ -225,9 +227,9 @@ export function parseTriageAnswer(value: unknown, batch: Batch): TriageTag[] {
     const reason = typeof t.reason === 'string' ? t.reason.replace(/\s+/g, ' ').trim().slice(0, MAX_REASON_CHARS) : '';
     byKey.set(t.issueKey, { issueKey: t.issueKey, verdict: t.verdict as TriageVerdict, reason });
   }
-  const missing = batch.issueKeys.filter((k) => !byKey.has(k));
+  const missing = keys.filter((k) => !byKey.has(k));
   if (missing.length > 0) throw new Error(`Scout left out ${missing.length} issue(s)`);
-  return batch.issueKeys.map((k) => byKey.get(k)!);
+  return keys.map((k) => byKey.get(k)!);
 }
 
 export interface TriageResult {
@@ -248,7 +250,7 @@ export async function triageBatch(
   ask: ScoutAsk | undefined,
 ): Promise<TriageResult> {
   const fallback = (reason: string, calls: number): TriageResult => ({
-    tags: batch.issueKeys.map((issueKey) => ({ issueKey, verdict: 'fix', reason: `No Scout verdict (${reason})` })),
+    tags: issueKeys(batch).map((issueKey) => ({ issueKey, verdict: 'fix', reason: `No Scout verdict (${reason})` })),
     source: 'fallback',
     fallbackReason: reason.slice(0, 300),
     calls,

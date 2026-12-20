@@ -8,6 +8,7 @@ import {
   fallbackOrder,
   fileSlug,
   groupIssues,
+  issueKeys,
   loadOrBuildBatches,
   readBatchesFile,
   shortRule,
@@ -40,6 +41,11 @@ describe('shortRule / fileSlug', () => {
     expect(fileSlug('src/a/b_c.js')).toBe('a-b-c');
     expect(fileSlug('src/functions.js', true)).toBe('functions-js');
   });
+
+  it('trims leading and trailing dashes, and never returns an empty slug', () => {
+    expect(fileSlug('src/__a__.js')).toBe('a');
+    expect(fileSlug('src/__.js')).toBe('root');
+  });
 });
 
 describe('groupIssues', () => {
@@ -49,7 +55,7 @@ describe('groupIssues', () => {
       ...issues('S6534', 'src/functions.js', 2),
       ...issues('S7773', 'src/token-stream.js', 3),
     ]);
-    expect(batches.map((b) => [b.batchId, b.rule, b.ruleKey, b.file, b.issueKeys.length])).toEqual([
+    expect(batches.map((b) => [b.batchId, b.rule, b.ruleKey, b.file, b.issues.length])).toEqual([
       ['S6534__functions', 'S6534', 'javascript:S6534', 'src/functions.js', 2],
       ['S7773__functions', 'S7773', 'javascript:S7773', 'src/functions.js', 5],
       ['S7773__token-stream', 'S7773', 'javascript:S7773', 'src/token-stream.js', 3],
@@ -68,13 +74,13 @@ describe('groupIssues', () => {
 
   it('keeps exactly 15 issues in one batch without a part suffix', () => {
     const batches = groupIssues(issues('S6534', 'src/functions.js', 15));
-    expect(batches.map((b) => [b.batchId, b.issueKeys.length])).toEqual([['S6534__functions', 15]]);
+    expect(batches.map((b) => [b.batchId, b.issues.length])).toEqual([['S6534__functions', 15]]);
   });
 
   it('splits more than 15 issues into parts of at most 15, in line order', () => {
     const shuffled = issues('S7773', 'src/functions.js', 31).reverse();
     const batches = groupIssues(shuffled);
-    expect(batches.map((b) => [b.batchId, b.issueKeys.length])).toEqual([
+    expect(batches.map((b) => [b.batchId, b.issues.length])).toEqual([
       ['S7773__functions__p1', 15],
       ['S7773__functions__p2', 15],
       ['S7773__functions__p3', 1],
@@ -102,7 +108,7 @@ describe('groupIssues', () => {
     const a = groupIssues([...input, input[0]!]);
     const b = groupIssues([...input].reverse());
     expect(a).toEqual(b);
-    expect(a[0]!.issueKeys).toHaveLength(3);
+    expect(issueKeys(a[0]!)).toEqual(['S1-src/a.js-0', 'S1-src/a.js-1', 'S1-src/a.js-2']);
   });
 
   it('keeps line and message, and tolerates issues without a line', () => {
@@ -122,8 +128,7 @@ const b = (batchId: string, n: number): Batch => ({
   rule: 'S1',
   ruleKey: 'javascript:S1',
   file: 'src/a.js',
-  issueKeys: Array.from({ length: n }, (_, i) => `${batchId}-${i}`),
-  issues: [],
+  issues: Array.from({ length: n }, (_, i) => ({ key: `${batchId}-${i}`, message: 'm' })),
 });
 
 describe('fallbackOrder', () => {

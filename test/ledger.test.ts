@@ -19,7 +19,7 @@ const batch = (id: string) => ({
   batchId: id,
   rule: 'S7773',
   file: 'src/functions.js',
-  issueKeys: [`${id}-k1`, `${id}-k2`],
+  issues: [{ key: `${id}-k1` }, { key: `${id}-k2` }],
 });
 
 describe('atomic writes', () => {
@@ -225,7 +225,7 @@ describe('Ledger', () => {
     ]);
   });
 
-  it('retries a rejected batch once: back to planned, attempts reset, old reason kept in history', () => {
+  it('lets a batch rejected with attempts 2 retry once, never twice', () => {
     const ledger = new Ledger(file, now);
     ledger.plan([batch('a')]);
     const counterexample = { expr: 'isNaN(x)', vars: { x: 'abc' }, before: true, after: false };
@@ -245,10 +245,10 @@ describe('Ledger', () => {
     ]);
 
     // Second rejection: the one retry is used up, so the batch stays rejected.
-    ledger.transition('a', 'fixed');
+    ledger.transition('a', 'fixed', { attempts: 2 });
     ledger.transition('a', 'rejected', { reason: 'tests' });
     expect(() => ledger.retry('a')).toThrow(LedgerTransitionError);
-    expect(ledger.get('a')!.status).toBe('rejected');
+    expect(ledger.get('a')).toMatchObject({ status: 'rejected', attempts: 2, retried: true });
   });
 
   it.each(['gate', 'no-change', undefined])('refuses to retry a batch rejected for reason %s', (reason) => {

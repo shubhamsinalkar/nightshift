@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { issueKeys } from '../src/batches.ts';
 import { makePaths, type Paths, runDateFolder } from '../src/config.ts';
 import { writeJsonAtomic } from '../src/fsutil.ts';
 import { Ledger } from '../src/ledger.ts';
@@ -101,7 +102,7 @@ describe('runShift (in process, stub fixer)', () => {
       ...ctx,
       baseBranch: 'master',
       triage: async (b) => ({
-        tags: b.issueKeys.map((issueKey) => ({ issueKey, verdict: 'fix' as const, reason: 'r' })),
+        tags: issueKeys(b).map((issueKey) => ({ issueKey, verdict: 'fix' as const, reason: 'r' })),
         source: 'fallback',
         calls: 0,
       }),

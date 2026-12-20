@@ -36,7 +36,6 @@ export function fixtureBatch(name: string, issues: number): Batch {
     rule: 'S7773',
     ruleKey: 'javascript:S7773',
     file: `src/${name}.js`,
-    issueKeys: list.map((i) => i.key),
     issues: list,
   };
 }

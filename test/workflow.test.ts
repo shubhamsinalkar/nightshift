@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { TriageResult } from '../src/agents/scout.ts';
-import type { Batch } from '../src/batches.ts';
+import { type Batch, issueKeys } from '../src/batches.ts';
 import { CheckpointStore } from '../src/checkpoints.ts';
 import type { Git } from '../src/git.ts';
 import { Ledger } from '../src/ledger.ts';
@@ -26,7 +26,7 @@ import { makeTempDir, removeDir } from './helpers.ts';
 
 const counterexample = { expr: 'isNaN(x)', vars: { x: 'abc' }, before: true, after: false };
 const allFix = (batch: Batch): TriageResult => ({
-  tags: batch.issueKeys.map((issueKey) => ({ issueKey, verdict: 'fix' as const, reason: 'r' })),
+  tags: issueKeys(batch).map((issueKey) => ({ issueKey, verdict: 'fix' as const, reason: 'r' })),
   source: 'fallback',
   calls: 0,
 });
@@ -141,7 +141,7 @@ describe('batch workflow', () => {
 
   it('skips a batch with no issue tagged fix and creates no branch', async () => {
     deps.triage = async (b) => ({
-      tags: b.issueKeys.map((issueKey) => ({ issueKey, verdict: 'likely_false_positive' as const, reason: 'intentional' })),
+      tags: issueKeys(b).map((issueKey) => ({ issueKey, verdict: 'likely_false_positive' as const, reason: 'intentional' })),
       source: 'scout',
       calls: 1,
     });

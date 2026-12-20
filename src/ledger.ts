@@ -156,7 +156,7 @@ export function writeLedger(file: string, data: LedgerData): void {
   writeJsonAtomic(file, data);
 }
 
-export type NewBatch = Pick<LedgerEntry, 'batchId' | 'rule' | 'file' | 'issueKeys'>;
+export type NewBatch = Pick<LedgerEntry, 'batchId' | 'rule' | 'file'> & { issues: readonly { key: string }[] };
 
 export type EntryPatch = Partial<Omit<LedgerEntry, 'batchId' | 'status' | 'retried' | 'history' | 'updatedAt'>>;
 
@@ -194,7 +194,7 @@ export class Ledger {
         batchId: b.batchId,
         rule: b.rule,
         file: b.file,
-        issueKeys: [...b.issueKeys],
+        issueKeys: b.issues.map((i) => i.key),
         status: 'planned',
         attempts: 0,
         retried: false,
