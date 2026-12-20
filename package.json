@@ -1,0 +1,22 @@
+{
+  "name": "cobbler",
+  "version": "0.1.0",
+  "description": "Cobbler: Proof by Morning. AI agents that fix SonarQube issues overnight and keep only fixes that pass a differential check.",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "check": "tsc --noEmit && vitest run",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "tsx": "^4.23.16",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2"
+  }
+}

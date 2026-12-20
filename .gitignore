@@ -1,0 +1,28 @@
+# Dependencies
+node_modules/
+
+# Secrets (see .env.example)
+.env
+.env.*
+!.env.example
+
+# Runtime state: ledger, checkpoints, batches.json
+state/
+
+# Target clone (work/expr-eval) and base worktree (work/base)
+work/
+
+# Tooling output
+coverage/
+*.tsbuildinfo
+*.tmp
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Note: .tirion/ and .agents/ are NOT ignored. Tirion treats them as shared,
+# committable workspace config (.tirion/skills, .tirion/prompts, .agents/skills);
+# private Tirion state lives under $TIRION_HOME, outside the repo.
