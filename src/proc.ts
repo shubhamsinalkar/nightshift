@@ -4,6 +4,8 @@ export interface RunResult {
   code: number;
   stdout: string;
   stderr: string;
+  /** True when `timeoutMs` passed and the process tree was killed. */
+  timedOut?: boolean;
 }
 
 export interface RunOptions {
@@ -12,6 +14,10 @@ export interface RunOptions {
   /** Kill the process tree after this many milliseconds. */
   timeoutMs?: number;
   input?: string;
+  /** Give the child its own process group, so it can outlive this process. */
+  detached?: boolean;
+  /** Called with the child's pid as soon as it has started. */
+  onSpawn?: (pid: number) => void;
 }
 
 /**
@@ -26,16 +32,22 @@ export function run(cmd: string, args: readonly string[], opts: RunOptions = {})
       env: opts.env ?? process.env,
       shell: false,
       windowsHide: true,
+      detached: opts.detached ?? false,
       stdio: ['pipe', 'pipe', 'pipe'],
     });
+    if (child.pid !== undefined) opts.onSpawn?.(child.pid);
     let stdout = '';
     let stderr = '';
     child.stdout.setEncoding('utf8').on('data', (d: string) => (stdout += d));
     child.stderr.setEncoding('utf8').on('data', (d: string) => (stderr += d));
     let timer: NodeJS.Timeout | undefined;
+    let timedOut = false;
     if (opts.timeoutMs !== undefined && child.pid !== undefined) {
       const pid = child.pid;
-      timer = setTimeout(() => killTree(pid), opts.timeoutMs);
+      timer = setTimeout(() => {
+        timedOut = true;
+        killTree(pid);
+      }, opts.timeoutMs);
     }
     child.on('error', (err) => {
       if (timer) clearTimeout(timer);
@@ -43,7 +55,9 @@ export function run(cmd: string, args: readonly string[], opts: RunOptions = {})
     });
     child.on('close', (code, signal) => {
       if (timer) clearTimeout(timer);
-      resolve({ code: code ?? (signal ? 143 : 1), stdout, stderr });
+      const result: RunResult = { code: code ?? (signal ? 143 : 1), stdout, stderr };
+      if (timedOut) result.timedOut = true;
+      resolve(result);
     });
     child.stdin.end(opts.input ?? '');
   });

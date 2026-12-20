@@ -78,7 +78,7 @@ export const IN_PROGRESS: ReadonlySet<BatchStatus> = new Set([
 ]);
 
 /** Rejection reasons that the end-of-shift retry may retry. */
-export const RETRYABLE_REASONS: ReadonlySet<string> = new Set(['tests', 'behavior-change']);
+export const RETRYABLE_REASONS: ReadonlySet<string> = new Set(['tests', 'behavior-change', 'error']);
 
 /** Forward order of the batch pipeline. kept/rejected are both final. */
 const RANK: Record<BatchStatus, number> = {
@@ -115,8 +115,8 @@ export type TransitionSubject = Pick<LedgerEntry, 'status' | 'reason' | 'retried
 
 /**
  * Whether a rejected batch may go back to `planned` for the end-of-shift retry
- * with the other Fixer model: only for reason tests or behavior-change, and
- * only while `retried` is false.
+ * with the other Fixer model: only for reason tests, behavior-change or error,
+ * and only while `retried` is false.
  */
 export function canRetry(entry: TransitionSubject): boolean {
   return (

@@ -10,6 +10,10 @@ export interface Paths {
   ledger: string;
   checkpoints: string;
   batches: string;
+  /** The Fixer's child process, while one runs (see orphan.ts). */
+  fixerPid: string;
+  /** Ledger of manual `npm run fix` runs on batches no shift has planned. */
+  manualLedger: string;
   /** The current shift's id, start and end time (see shift.ts). */
   shift: string;
   runs: string;
@@ -31,6 +35,8 @@ export function makePaths(home: string, targetDir?: string): Paths {
     ledger: path.join(state, 'ledger.json'),
     checkpoints: path.join(state, 'checkpoints'),
     batches: path.join(state, 'batches.json'),
+    fixerPid: path.join(state, 'fixer.pid.json'),
+    manualLedger: path.join(state, 'manual', 'ledger.json'),
     shift: path.join(state, 'shift.json'),
     runs: path.join(home, 'runs'),
     work,
@@ -58,6 +64,8 @@ export const timing = {
   gateTimeoutMs: 15 * MINUTE,
   idleSonarRecheckMs: 15 * MINUTE,
   fixerTimeoutSec: 900,
+  /** How long past its own --timeout Tirion may run before Cobbler kills it. */
+  fixerKillGraceMs: 2 * MINUTE,
   fixerRetryDelayMs: MINUTE,
   fixerRetries: 3,
   limitDefaultSleepMs: 30 * MINUTE,

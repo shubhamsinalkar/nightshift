@@ -8,7 +8,7 @@ import type { Git } from '../src/git.ts';
 import { Ledger } from '../src/ledger.ts';
 import { Logger, readLog } from '../src/log.ts';
 import type { CheckResult, DiffChecker } from '../src/steps/check.ts';
-import { createStubFixer, type Fixer } from '../src/steps/fix.ts';
+import { createStubFixer, type Fixer, FixerUnavailableError } from '../src/steps/fix.ts';
 import { stubVerifier } from '../src/steps/verify.ts';
 import {
   type BatchDeps,
@@ -83,6 +83,29 @@ describe('batch workflow', () => {
     await triageStep(batch, deps);
     await fixStep(batch, deps);
     expect((await git.out(['show', '--name-only', '--format=', branchName(batch.batchId)])).split('\n')).toEqual(['src/alpha.js']);
+  }, 30_000);
+
+  it('drops what the Fixer left uncommitted, so later steps see only the commit', async () => {
+    fixer.mockImplementation(async (req) => {
+      fs.appendFileSync(path.join(req.cwd, 'src/alpha.js'), '// fix\n');
+      fs.appendFileSync(path.join(req.cwd, 'test/alpha.js'), '// test edit\n');
+      fs.writeFileSync(path.join(req.cwd, 'src/new.js'), 'untracked\n');
+      return { model: 'm' };
+    });
+    await triageStep(batch, deps);
+    await fixStep(batch, deps);
+    expect(await git.out(['status', '--porcelain'])).toBe('');
+  }, 30_000);
+
+  it('leaves the batch in progress when no Fixer is available, and resumes it later', async () => {
+    fixer.mockImplementationOnce(async () => {
+      throw new FixerUnavailableError(0);
+    });
+    await expect(runBatch(batch, deps)).rejects.toBeInstanceOf(FixerUnavailableError);
+    expect(deps.ledger.get(batch.batchId)!.status).toBe('branched');
+
+    expect((await runBatch(batch, deps)).status).toBe('kept');
+    expect(await fixCommits()).toHaveLength(1);
   }, 30_000);
 
   it('is idempotent: a second fix step makes no Fixer call and no second commit', async () => {

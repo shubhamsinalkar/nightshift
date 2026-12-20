@@ -2,8 +2,9 @@
  * npm run test:crash — the pull-the-plug test.
  *
  * Starts a shift with the stub fixer against a throwaway target repo, kills
- * its whole process tree while the second batch is in its fix step, starts
- * it again, and asserts:
+ * only the shift process while the second batch is in its fix step (leaving
+ * the fixer's long-running child behind), starts it again, and asserts:
+ *   - the restart kills that orphaned child,
  *   - the log has a `resume` line naming that batch and the `fix` step,
  *   - every batch finished before the kill is listed as skipped and never
  *     runs a step again,
@@ -17,6 +18,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { writeJsonAtomic } from '../../src/fsutil.ts';
 import { Git } from '../../src/git.ts';
+import { type PidRecord, processStartTime } from '../../src/orphan.ts';
 import { Ledger } from '../../src/ledger.ts';
 import { type LogLine, readLog } from '../../src/log.ts';
 import { killTree, sleep } from '../../src/proc.ts';
@@ -34,6 +36,7 @@ function startShift(home: string, targetDir: string, out: fs.WriteStream): Child
     'tsx',
     SHIFT,
     '--stub',
+    '--stub-child',
     '--exit-when-done',
     '--hours',
     '1',
@@ -90,6 +93,7 @@ async function main(): Promise<number> {
     if (!ok) failures.push(what);
   };
 
+  let orphanPid: number | undefined;
   try {
     await makeTargetRepo(targetDir);
     const batches = fixtureBatchesFile().batches;
@@ -101,15 +105,21 @@ async function main(): Promise<number> {
     // Run 1: kill during the fix step of the second batch.
     const first = startShift(home, targetDir, out);
     const deadline = Date.now() + RUN_TIMEOUT_MS;
-    while (!logLines(home).some((l) => l.event === 'step.start' && l.batch === victim && l.step === 'fix')) {
+    const pidFile = path.join(home, 'state', 'fixer.pid.json');
+    const fixing = (): boolean =>
+      logLines(home).some((l) => l.event === 'step.start' && l.batch === victim && l.step === 'fix') &&
+      fs.existsSync(pidFile);
+    while (!fixing()) {
       if (hasExited(first)) throw new Error('shift exited before reaching the kill point');
       if (Date.now() > deadline) throw new Error('timed out waiting for the kill point');
       await sleep(50);
     }
     await sleep(STUB_DELAY_MS / 4);
-    console.log(`Killing pid ${first.pid} during ${victim}/fix`);
-    killTree(first.pid!);
+    orphanPid = (JSON.parse(fs.readFileSync(pidFile, 'utf8')) as PidRecord).pid;
+    console.log(`Killing shift pid ${first.pid} during ${victim}/fix, leaving its child ${orphanPid}`);
+    process.kill(first.pid!, 'SIGKILL'); // the shift process only, not its tree
     await exited(first, 15_000);
+    check((await processStartTime(orphanPid)) !== undefined, "the fixer's child outlives the killed shift");
 
     const ledger = new Ledger(path.join(home, 'state', 'ledger.json'));
     const finishedBeforeKill = ledger.all().filter((e) => e.status === 'kept').map((e) => e.batchId);
@@ -122,6 +132,9 @@ async function main(): Promise<number> {
 
     const lines = logLines(home);
     const after = lines.slice(linesBefore);
+    const reaped = after.find((l) => l.event === 'fixer.orphan_killed');
+    check((reaped?.data as { pid?: number } | undefined)?.pid === orphanPid, 'the restart logs that it killed the orphan');
+    check((await processStartTime(orphanPid)) === undefined, 'the orphaned child is gone');
     const resume = after.find((l) => l.event === 'resume');
     const resumeData = (resume?.data ?? {}) as { skipped?: string[]; fromCheckpoint?: boolean };
     const skipped = (resumeData.skipped ?? []).slice().sort();
@@ -158,6 +171,7 @@ async function main(): Promise<number> {
     console.log(`FAIL  ${failures.at(-1)}`);
   } finally {
     out.end();
+    if (orphanPid !== undefined && (await processStartTime(orphanPid)) !== undefined) killTree(orphanPid);
   }
 
   if (failures.length === 0) {

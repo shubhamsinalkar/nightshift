@@ -282,6 +282,8 @@ describe('canRetry', () => {
   it.each<[string | undefined, boolean, boolean]>([
     ['tests', false, true],
     ['behavior-change', false, true],
+    ['error', false, true],
+    ['error', true, false],
     ['tests', true, false],
     ['behavior-change', true, false],
     ['gate', false, false],

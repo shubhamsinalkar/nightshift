@@ -15,7 +15,7 @@ import type { Git } from './git.ts';
 import { type BatchStatus, type Counterexample, type Ledger, type LedgerEntry, TERMINAL } from './ledger.ts';
 import type { Logger } from './log.ts';
 import type { DiffChecker } from './steps/check.ts';
-import type { Fixer } from './steps/fix.ts';
+import { type Fixer, FixerUnavailableError } from './steps/fix.ts';
 import type { Verifier } from './steps/verify.ts';
 
 export const STEPS = ['triage', 'fix', 'check', 'verify', 'record'] as const;
@@ -110,12 +110,17 @@ export async function triageStep(batch: Batch, deps: BatchDeps): Promise<StepOut
   return out(entry);
 }
 
-/** Stages tracked changes under src/ and commits them; false when there was nothing to commit. */
+/**
+ * Stages tracked changes under src/ and commits them; false when there was
+ * nothing to commit. Whatever else the Fixer touched is dropped, so the tests
+ * and the check see exactly the committed code.
+ */
 async function commitFix(deps: BatchDeps, entry: LedgerEntry, issues: number, retry: boolean): Promise<boolean> {
   await deps.git.stageTracked(batching.sourceDir.replace(/\/$/, ''));
-  if (!(await deps.git.hasStagedChanges())) return false;
-  await deps.git.commit(commitMessage(entry, issues, retry));
-  return true;
+  const staged = await deps.git.hasStagedChanges();
+  if (staged) await deps.git.commit(commitMessage(entry, issues, retry));
+  await deps.git.discardChanges();
+  return staged;
 }
 
 /**
@@ -260,8 +265,12 @@ const STEP_FNS: Record<StepName, (batch: Batch, deps: BatchDeps) => Promise<Step
   record: recordStep,
 };
 
-/** The Omega workflow for one batch: one tool step per stage, logged as step.start / step.end. */
-export function buildBatchWorkflow(batch: Batch, deps: BatchDeps) {
+/**
+ * The Omega workflow for one batch: one tool step per stage, logged as
+ * step.start / step.end. Omega reports a failed step as text only, so
+ * `onError` receives the thrown value itself.
+ */
+export function buildBatchWorkflow(batch: Batch, deps: BatchDeps, onError?: (error: unknown) => void) {
   const tools = STEPS.map((name) =>
     tool({
       name,
@@ -269,7 +278,13 @@ export function buildBatchWorkflow(batch: Batch, deps: BatchDeps) {
       inputSchema: { batchId: 'string' },
       async execute() {
         deps.logger.info('step.start', { batch: batch.batchId, step: name });
-        const result = await STEP_FNS[name](batch, deps);
+        let result: StepOutput;
+        try {
+          result = await STEP_FNS[name](batch, deps);
+        } catch (err) {
+          onError?.(err);
+          throw err;
+        }
         deps.logger.info('step.end', { batch: batch.batchId, step: name, data: { ...result } });
         return { ...result };
       },
@@ -305,7 +320,8 @@ export function resumableCheckpoint(deps: Pick<BatchDeps, 'checkpoints'>, batchI
  * ledger entry; throws when the workflow fails.
  */
 export async function runBatch(batch: Batch, deps: BatchDeps): Promise<LedgerEntry> {
-  const { workflow, registry } = buildBatchWorkflow(batch, deps);
+  let cause: unknown;
+  const { workflow, registry } = buildBatchWorkflow(batch, deps, (err) => (cause = err));
   const runtime = new OmegaRuntime({ tools: registry });
   const runner = new AgentWorkflowRunner({
     runtime,
@@ -329,6 +345,7 @@ export async function runBatch(batch: Batch, deps: BatchDeps): Promise<LedgerEnt
     ? await runner.resume(workflow, input, { checkpoint: saved.checkpoint, runId: saved.workflowRunId })
     : await runner.run(workflow, input);
   if (result.status !== 'succeeded') {
+    if (cause instanceof FixerUnavailableError) throw cause;
     const failed = result.steps.find((s) => s.status === 'failed');
     throw new Error(`Workflow ${result.status} at ${failed?.nodeId ?? '?'}: ${failed?.error ?? 'no error text'}`);
   }

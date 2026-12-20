@@ -9,7 +9,7 @@ import { readLog } from '../src/log.ts';
 import { killTreeCommand } from '../src/proc.ts';
 import { nextBatch, openShift, readShiftState, runShift, type ShiftOptions, type ShiftState, spacingWait } from '../src/shift.ts';
 import { stubChecker } from '../src/steps/check.ts';
-import { createStubFixer } from '../src/steps/fix.ts';
+import { createStubFixer, FixerUnavailableError } from '../src/steps/fix.ts';
 import { stubVerifier } from '../src/steps/verify.ts';
 import { branchName } from '../src/workflow.ts';
 import { fixtureBatch, fixtureBatchesFile, makeTargetRepo } from './fixtures/target.ts';
@@ -136,6 +136,27 @@ describe('runShift (in process, stub fixer)', () => {
     expect(events[0]).toBe('shift.start');
     expect(events.at(-1)).toBe('shift.end');
     expect(events.filter((e) => e === 'batch.end')).toHaveLength(3);
+  }, 60_000);
+
+  it('does not reject a batch when no Fixer becomes available, and ends the shift', async () => {
+    await makeTargetRepo(p.target);
+    const base = options();
+
+    await runShift({
+      ...base,
+      deps: (ctx) => ({
+        ...base.deps(ctx),
+        fixer: async () => {
+          throw new FixerUnavailableError(ctx.endsAt);
+        },
+      }),
+    });
+
+    expect(new Ledger(p.ledger).all().map((e) => e.status)).toEqual(['branched', 'planned', 'planned']);
+    const events = shiftLog().map((l) => l.event);
+    expect(events).toContain('fixer.unavailable');
+    expect(events).not.toContain('batch.error');
+    expect(events.at(-1)).toBe('shift.end');
   }, 60_000);
 
   it('on resume, does not run a batch again that finished just before the kill', async () => {

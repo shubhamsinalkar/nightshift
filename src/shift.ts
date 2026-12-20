@@ -2,7 +2,7 @@
  * The overnight loop. Run as a child of supervisor.ts (M7), or directly:
  *
  *   npm run shift:run -- --stub --home <dir> --target <dir> [--hours 6] [--scout]
- *     [--batches <file>] [--exit-when-done] [--heartbeat-ms 60000] [--batch-spacing-ms 1200000] [--stub-delay-ms 0]
+ *     [--batches <file>] [--exit-when-done] [--heartbeat-ms 60000] [--batch-spacing-ms 1200000] [--stub-delay-ms 0] [--stub-child]
  *
  * state/shift.json names the shift in progress. A process that finds it
  * unfinished logs `resume` instead of `shift.start` and finishes the batch it
@@ -20,11 +20,12 @@ import { writeJsonAtomic } from './fsutil.ts';
 import { Git } from './git.ts';
 import { IN_PROGRESS, Ledger, TERMINAL } from './ledger.ts';
 import { Logger } from './log.ts';
+import { reapOrphan } from './orphan.ts';
 import { buildBatchesFile } from './plan.ts';
 import { sleep } from './proc.ts';
 import { SonarClient } from './sonar.ts';
 import { stubChecker } from './steps/check.ts';
-import { createStubFixer } from './steps/fix.ts';
+import { createStubFixer, FixerUnavailableError } from './steps/fix.ts';
 import { stubVerifier } from './steps/verify.ts';
 import { type BatchDeps, isDone, resumableCheckpoint, runBatch, stepToResume } from './workflow.ts';
 
@@ -81,8 +82,8 @@ export interface ShiftOptions {
   exitWhenDone: boolean;
   heartbeatMs: number;
   batchSpacingMs: number;
-  /** Builds the per-batch dependencies (stubs in M3). */
-  deps: (ctx: { ledger: Ledger; logger: Logger; git: Git; checkpoints: CheckpointStore }) => BatchDeps;
+  /** Builds the per-batch dependencies (stubs until M6). `endsAt` is the Fixer's deadline. */
+  deps: (ctx: { ledger: Ledger; logger: Logger; git: Git; checkpoints: CheckpointStore; endsAt: number }) => BatchDeps;
   /** Builds batches.json when this shift has none yet. */
   buildBatches: (ctx: { logger: Logger }) => Promise<BatchesFile>;
   now?: () => Date;
@@ -99,7 +100,11 @@ export async function runShift(opts: ShiftOptions): Promise<void> {
   const ledger = new Ledger(p.ledger);
   const checkpoints = new CheckpointStore(p.checkpoints);
   const git = new Git(p.target);
-  const deps = opts.deps({ ledger, logger, git, checkpoints });
+  const deps = opts.deps({ ledger, logger, git, checkpoints, endsAt: Date.parse(state.endsAt) });
+
+  // Before anything touches the clone: stop a Fixer a killed shift left behind.
+  const orphan = await reapOrphan(p.fixerPid);
+  if (orphan !== undefined) logger.warn('fixer.orphan_killed', { data: { pid: orphan } });
 
   const { data: batches } = await loadOrBuildBatches(p.batches, () => opts.buildBatches({ logger }), {
     runId: state.runId,
@@ -159,6 +164,11 @@ export async function runShift(opts: ShiftOptions): Promise<void> {
       try {
         await runBatch(batch, deps);
       } catch (err) {
+        if (err instanceof FixerUnavailableError) {
+          // Not the batch's fault: it keeps its status and checkpoint for the next shift.
+          logger.warn('fixer.unavailable', { batch: batch.batchId, data: { message: err.message } });
+          break;
+        }
         const message = err instanceof Error ? err.message : String(err);
         logger.error('batch.error', { batch: batch.batchId, data: { message: message.slice(0, 1000) } });
         const entry = ledger.get(batch.batchId);
@@ -181,8 +191,14 @@ export async function runShift(opts: ShiftOptions): Promise<void> {
   logger.info('shift.end', { data: { endedAt: state.endedAt, counts } });
 }
 
+/** A rule's name and description as plain text, for agent prompts. */
+export async function ruleSummary(sonar: SonarClient, ruleKey: string): Promise<string> {
+  const rule = await sonar.rule(ruleKey);
+  return plainRuleText(rule.html ? `${rule.name}. ${rule.html}` : rule.name);
+}
+
 /** Per-batch triage input: the rule text from SonarQube and the file from the base branch. */
-function makeTriage(
+export function makeTriage(
   sonar: SonarClient,
   git: Git,
   logger: Logger,
@@ -192,8 +208,7 @@ function makeTriage(
   return (batch) =>
     triageBatch(
       async () => {
-        const rule = await sonar.rule(batch.ruleKey);
-        const ruleText = plainRuleText(rule.html ? `${rule.name}. ${rule.html}` : rule.name);
+        const ruleText = await ruleSummary(sonar, batch.ruleKey);
         const source = await git.out(['show', `${baseBranch}:${batch.file}`]);
         return { batch, ruleText, source };
       },
@@ -215,10 +230,11 @@ async function main(): Promise<void> {
       'heartbeat-ms': { type: 'string', default: String(timing.heartbeatMs) },
       'batch-spacing-ms': { type: 'string', default: String(timing.batchSpacingMs) },
       'stub-delay-ms': { type: 'string', default: '0' },
+      'stub-child': { type: 'boolean', default: false },
     },
   });
   if (!values.stub) {
-    throw new Error('Only --stub is available until the real Fixer (M4), check (M5) and Verifier (M6) exist.');
+    throw new Error('Only --stub is available until the real check (M5) and Verifier (M6) exist.');
   }
   if (!values.home || !values.target) {
     throw new Error('--stub needs --home <dir> and --target <dir>: stub results must not reach the real ledger or clone.');
@@ -264,7 +280,10 @@ async function main(): Promise<void> {
         target.defaultBranch,
         groqKey ? createGroqScout({ apiKey: groqKey, instructions: TRIAGE_INSTRUCTIONS }) : undefined,
       ),
-      fixer: createStubFixer({ delayMs: num(values['stub-delay-ms'], 'stub-delay-ms') }),
+      fixer: createStubFixer({
+        delayMs: num(values['stub-delay-ms'], 'stub-delay-ms'),
+        ...(values['stub-child'] ? { childPidFile: p.fixerPid } : {}),
+      }),
       checker: stubChecker,
       verifier: stubVerifier,
     }),
