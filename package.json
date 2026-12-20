@@ -11,12 +11,16 @@
   "scripts": {
     "check": "tsc --noEmit && vitest run",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "scout": "tsx src/cli/scout.ts"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
     "tsx": "^4.23.16",
     "typescript": "^7.1.2",
     "vitest": "^5.1.2"
+  },
+  "dependencies": {
+    "@future-agi/omega-core": "^1.8.3"
   }
 }
