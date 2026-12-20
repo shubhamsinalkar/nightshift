@@ -4,22 +4,48 @@ import { fileURLToPath } from 'node:url';
 /** Repository root (one level above src/). */
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
-export const paths = {
-  root: ROOT,
-  state: path.join(ROOT, 'state'),
-  ledger: path.join(ROOT, 'state', 'ledger.json'),
-  checkpoints: path.join(ROOT, 'state', 'checkpoints'),
-  batches: path.join(ROOT, 'state', 'batches.json'),
-  runs: path.join(ROOT, 'runs'),
-  work: path.join(ROOT, 'work'),
-  target: path.join(ROOT, 'work', 'expr-eval'),
-  base: path.join(ROOT, 'work', 'base'),
-} as const;
+export interface Paths {
+  root: string;
+  state: string;
+  ledger: string;
+  checkpoints: string;
+  batches: string;
+  /** The current shift's id, start and end time (see shift.ts). */
+  shift: string;
+  runs: string;
+  work: string;
+  target: string;
+  base: string;
+}
+
+/**
+ * All paths below a home folder. The real shift uses the repository root;
+ * the crash test points `home` and `target` at temp folders.
+ */
+export function makePaths(home: string, targetDir?: string): Paths {
+  const state = path.join(home, 'state');
+  const work = path.join(home, 'work');
+  return {
+    root: home,
+    state,
+    ledger: path.join(state, 'ledger.json'),
+    checkpoints: path.join(state, 'checkpoints'),
+    batches: path.join(state, 'batches.json'),
+    shift: path.join(state, 'shift.json'),
+    runs: path.join(home, 'runs'),
+    work,
+    target: targetDir ?? path.join(work, 'expr-eval'),
+    base: path.join(work, 'base'),
+  };
+}
+
+export const paths: Paths = makePaths(ROOT);
 
 export const target = {
   repo: 'shubhamsinalkar/expr-eval',
   defaultBranch: 'master',
   sonarProjectKey: 'shubhamsinalkar_expr-eval',
+  sonarOrganization: 'shubhamsinalkar',
   sonarBaseUrl: 'https://sonarcloud.io',
 } as const;
 
@@ -76,9 +102,9 @@ export function readEnv(source: NodeJS.ProcessEnv = process.env): Env {
 }
 
 /** Shift folder name for a date: runs/<YYYY-MM-DD>/ (local date). */
-export function runDateFolder(date: Date = new Date()): string {
+export function runDateFolder(date: Date = new Date(), runsDir: string = paths.runs): string {
   const y = date.getFullYear();
   const m = String(date.getMonth() + 1).padStart(2, '0');
   const d = String(date.getDate()).padStart(2, '0');
-  return path.join(paths.runs, `${y}-${m}-${d}`);
+  return path.join(runsDir, `${y}-${m}-${d}`);
 }

@@ -185,6 +185,20 @@ describe('loadOrBuildBatches', () => {
     expect(readBatchesFile(file)).toEqual(data);
   });
 
+  it('stamps the shift runId and rebuilds a file of another shift', async () => {
+    const build = vi.fn(async () => data);
+    await loadOrBuildBatches(file, build);
+    const first = await loadOrBuildBatches(file, build, { runId: 'shift-1' });
+    const again = await loadOrBuildBatches(file, build, { runId: 'shift-1' });
+    const next = await loadOrBuildBatches(file, build, { runId: 'shift-2' });
+
+    expect([first.reused, again.reused, next.reused]).toEqual([false, true, false]);
+    expect(build).toHaveBeenCalledTimes(3);
+    expect(readBatchesFile(file)!.runId).toBe('shift-2');
+    // `npm run scout` between shifts passes no runId and reuses whatever is there.
+    expect((await loadOrBuildBatches(file, build)).reused).toBe(true);
+  });
+
   it('rebuilds with refresh', async () => {
     const build = vi.fn(async () => data);
     await loadOrBuildBatches(file, build);

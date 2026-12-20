@@ -197,6 +197,19 @@ describe('Ledger', () => {
     expect(() => ledger.update('nope', {})).toThrow(/Unknown batch nope/);
   });
 
+  it('appends to history when the reason changes without a status change', () => {
+    const ledger = new Ledger(file, now);
+    ledger.plan([batch('a')]);
+    ledger.transition('a', 'rejected', { reason: 'tests' });
+    ledger.update('a', { reason: 'gate' });
+    ledger.update('a', { reason: 'gate' });
+    expect(ledger.get('a')!.history.map((h) => [h.status, h.reason])).toEqual([
+      ['planned', undefined],
+      ['rejected', 'tests'],
+      ['rejected', 'gate'],
+    ]);
+  });
+
   it('records every status change in history, with the reason, but not re-applied statuses', () => {
     const ledger = new Ledger(file, now);
     ledger.plan([batch('a')]);
@@ -212,15 +225,16 @@ describe('Ledger', () => {
     ]);
   });
 
-  it('retries a rejected batch once: back to planned, attempts+1, old reason kept in history', () => {
+  it('retries a rejected batch once: back to planned, attempts reset, old reason kept in history', () => {
     const ledger = new Ledger(file, now);
     ledger.plan([batch('a')]);
     const counterexample = { expr: 'isNaN(x)', vars: { x: 'abc' }, before: true, after: false };
-    ledger.transition('a', 'fixed', { attempts: 1 });
+    ledger.transition('a', 'fixed', { attempts: 2 });
     ledger.transition('a', 'rejected', { reason: 'behavior-change', counterexample });
+    expect(ledger.get('a')!.retried).toBe(false);
 
     const retried = ledger.retry('a', { model: 'gemini-3.5-flash-lite' });
-    expect(retried).toMatchObject({ status: 'planned', attempts: 2, model: 'gemini-3.5-flash-lite' });
+    expect(retried).toMatchObject({ status: 'planned', attempts: 0, retried: true, model: 'gemini-3.5-flash-lite' });
     expect(retried).not.toHaveProperty('reason');
     expect(retried).not.toHaveProperty('counterexample');
     expect(retried.history.map((h) => [h.status, h.reason])).toEqual([
@@ -230,7 +244,7 @@ describe('Ledger', () => {
       ['planned', undefined],
     ]);
 
-    // Second rejection: attempts is now 2, so the batch stays rejected.
+    // Second rejection: the one retry is used up, so the batch stays rejected.
     ledger.transition('a', 'fixed');
     ledger.transition('a', 'rejected', { reason: 'tests' });
     expect(() => ledger.retry('a')).toThrow(LedgerTransitionError);
@@ -262,30 +276,29 @@ describe('IN_PROGRESS', () => {
 });
 
 describe('canRetry', () => {
-  const rejected = (reason: string | undefined, attempts: number): Pick<LedgerEntry, 'status' | 'reason' | 'attempts'> =>
-    reason === undefined ? { status: 'rejected', attempts } : { status: 'rejected', reason, attempts };
+  const rejected = (reason: string | undefined, retried: boolean): Pick<LedgerEntry, 'status' | 'reason' | 'retried'> =>
+    reason === undefined ? { status: 'rejected', retried } : { status: 'rejected', reason, retried };
 
-  it.each<[string | undefined, number, boolean]>([
-    ['tests', 0, true],
-    ['tests', 1, true],
-    ['behavior-change', 1, true],
-    ['tests', 2, false],
-    ['behavior-change', 3, false],
-    ['gate', 0, false],
-    ['no-change', 0, false],
-    [undefined, 0, false],
-  ])('reason %s with attempts %i -> %s', (reason, attempts, ok) => {
-    expect(canRetry(rejected(reason, attempts))).toBe(ok);
-    expect(canTransition(rejected(reason, attempts), 'planned')).toBe(ok);
+  it.each<[string | undefined, boolean, boolean]>([
+    ['tests', false, true],
+    ['behavior-change', false, true],
+    ['tests', true, false],
+    ['behavior-change', true, false],
+    ['gate', false, false],
+    ['no-change', false, false],
+    [undefined, false, false],
+  ])('reason %s with retried %s -> %s', (reason, retried, ok) => {
+    expect(canRetry(rejected(reason, retried))).toBe(ok);
+    expect(canTransition(rejected(reason, retried), 'planned')).toBe(ok);
   });
 
   it('only applies to rejected batches', () => {
-    expect(canRetry({ status: 'kept', reason: 'tests', attempts: 0 })).toBe(false);
-    expect(canTransition({ status: 'skipped', reason: 'tests', attempts: 0 }, 'planned')).toBe(false);
+    expect(canRetry({ status: 'kept', reason: 'tests', retried: false })).toBe(false);
+    expect(canTransition({ status: 'skipped', reason: 'tests', retried: false }, 'planned')).toBe(false);
   });
 
   it('allows no other move out of rejected', () => {
-    expect(canTransition({ status: 'rejected', reason: 'tests', attempts: 0 }, 'branched')).toBe(false);
+    expect(canTransition(rejected('tests', false), 'branched')).toBe(false);
   });
 });
 
@@ -305,6 +318,6 @@ describe('canTransition', () => {
     ['skipped', 'branched', false],
     ['kept', 'kept', true],
   ])('%s -> %s is %s', (from, to, ok) => {
-    expect(canTransition({ status: from, attempts: 0 }, to)).toBe(ok);
+    expect(canTransition({ status: from, retried: false }, to)).toBe(ok);
   });
 });

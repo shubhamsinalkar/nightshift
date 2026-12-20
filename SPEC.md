@@ -33,7 +33,7 @@ This file is the source of truth for the build. It is written for Tirion, the co
 - External CLIs, called with `child_process.spawn`: `git`, `gh` (already signed in), `tirion`, `npm`.
 - Secrets come from environment variables, listed in `.env.example`. Read `GROQ_API_KEY` and `GEMINI_API_KEY` from the environment. `.env` is git-ignored.
 - Models:
-  - Omega agents (Scout, Reporter): `groq:openai/gpt-oss-20b`. Groq's free tier allows **100 requests per day per model** and 8,000 tokens per minute, so keep each agent call small, count calls in the log, and fall back to the code-only path when Groq refuses.
+  - Omega agents (Scout, Reporter): `groq:openai/gpt-oss-20b`. Groq's free tier allows **100 requests per day per model** and 8,000 tokens per minute, so keep each agent call small, log every call as an `agent.call` event in `runs/<date>/log.jsonl` (agent name, model, ok/refused), and fall back to the code-only path when Groq refuses.
   - Fixer (Tirion): profile `claude-plan`, model `claude-sonnet-5-5`. Backup: profile `google`, model `gemini-3.5-flash-lite` (free AI Studio key; checked working with Tirion on Dec 20).
 
 ## Target facts (checked on Dec 20)
@@ -81,16 +81,19 @@ Key events: `shift.start`, `heartbeat` (every 60 s), `resume` (names the batch, 
 { batchId, rule, file, issueKeys: string[],
   status: "planned"|"skipped"|"branched"|"fixed"|"checked"|"pushed"|"pr_open"
         |"kept"|"rejected"|"gate_pending",
-  attempts: number, model?: string, prUrl?: string, prNumber?: number,
+  attempts: number, retried: boolean, model?: string, prUrl?: string, prNumber?: number,
   reason?: string, counterexample?: Counterexample,
   triage?: { issueKey, verdict: "fix"|"likely_false_positive"|"skip", reason }[],
   updatedAt }
 ```
 Statuses only move forward, with two exceptions:
 - `gate_pending` → `kept` or `rejected` on a later pass.
-- **Retry:** `rejected` → `planned` once, only for reason `tests` or `behavior-change`, during the end-of-shift retry with the other Fixer model. It increments `attempts` and keeps the old reason in `history`. A batch with `attempts` ≥ 2 stays `rejected`.
+- **Retry:** `rejected` → `planned` once, only for reason `tests` or `behavior-change`, during the end-of-shift retry with the other Fixer model. Allowed only while `retried` is `false`; the move sets `retried: true` and resets `attempts` to 0.
 
-Each entry also keeps `history: { status, reason?, at }[]` so the report can show what happened before a retry.
+Field meanings:
+- `attempts`: Fixer calls in the current pass (1 = first fix, 2 = the counterexample retry). It reset on the end-of-shift retry.
+- `retried: boolean`: whether the one end-of-shift retry has been used.
+- `history: { status, reason?, at }[]`: an item is appended whenever `status` **or** `reason` changes, so the report can show what happened before a retry.
 
 ## The agents
 
@@ -150,7 +153,7 @@ tirion --prompt <text> --format result-json --prompt-permission-mode fail-on-ask
 - `supervisor.ts` runs preflight, then starts `shift.ts` as a child process and restarts it if it exits before the shift's end time. With `--chaos <n>`, it kills the child at `n` random moments (seeded, logged as `chaos.kill`). `--chaos 0` turns this off.
 - `shift.ts`:
   - On start, logs `shift.start` (or `resume`).
-  - Builds or loads `state/batches.json`: fetch open issues with `api/issues/search?componentKeys=shubhamsinalkar_expr-eval&resolved=false&ps=500`, group them into batches, let the Scout order them (fixed order on any Scout failure: fewest issues first). Writes this file once per shift and reuses it afterwards.
+  - Builds or loads `state/batches.json`: fetch open issues with `api/issues/search?componentKeys=shubhamsinalkar_expr-eval&resolved=false&ps=500`, group them into batches, let the Scout order them (fixed order on any Scout failure: fewest issues first). Writes this file once per shift and reuses it afterwards: `batches.json` stores the shift's `runId`, and a file from another shift is rebuilt. Only the shift loop moves batches into the ledger as `planned`.
   - Loop: finish any batch in progress, then take the next `planned` batch. Start batches at least 20 minutes apart. Heartbeat every 60 s, also while waiting.
   - When no `planned` batch is left: re-check `gate_pending` batches, retry `rejected` batches with reason `tests` or `behavior-change` once using the other Fixer model, then idle (heartbeat, re-check SonarQube every 15 min) until the end time.
   - At the end time: write the morning report, log `shift.end`.

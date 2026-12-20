@@ -28,6 +28,8 @@ export type OrderSource = 'scout' | 'fallback';
 export interface BatchesFile {
   version: 1;
   createdAt: string;
+  /** The shift the file belongs to; unset when `npm run scout` wrote it between shifts. */
+  runId?: string;
   orderedBy: OrderSource;
   /** Why the Scout's order was not used (set when orderedBy is `fallback`). */
   fallbackReason?: string;
@@ -189,18 +191,20 @@ export interface LoadOrBuildResult {
 
 /**
  * Returns the batches file if it exists (it is written once per shift and
- * reused afterwards); otherwise builds it with `build` and writes it.
+ * reused afterwards); otherwise builds it with `build` and writes it. With a
+ * `runId`, a file of another shift is rebuilt and the result is stamped.
  */
 export async function loadOrBuildBatches(
   file: string,
   build: () => Promise<BatchesFile>,
-  opts: { refresh?: boolean } = {},
+  opts: { refresh?: boolean; runId?: string | undefined } = {},
 ): Promise<LoadOrBuildResult> {
   if (!opts.refresh) {
     const existing = readBatchesFile(file);
-    if (existing) return { data: existing, reused: true };
+    if (existing && (!opts.runId || existing.runId === opts.runId)) return { data: existing, reused: true };
   }
-  const data = await build();
+  const built = await build();
+  const data = opts.runId ? { ...built, runId: opts.runId } : built;
   writeBatchesFile(file, data);
   return { data, reused: false };
 }

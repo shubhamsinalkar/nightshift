@@ -13,6 +13,21 @@ export interface SonarIssue {
   type?: string;
 }
 
+export interface SonarRule {
+  key: string;
+  name: string;
+  /** HTML description; empty when the API returned none. */
+  html: string;
+}
+
+interface RawRule {
+  key?: string;
+  name?: string;
+  htmlDesc?: string;
+  mdDesc?: string;
+  descriptionSections?: { key?: string; content?: string }[];
+}
+
 interface IssuesPage {
   total?: number;
   paging?: { pageIndex: number; pageSize: number; total: number };
@@ -24,6 +39,7 @@ export type FetchFn = (url: string, init?: RequestInit) => Promise<Response>;
 export interface SonarClientOptions {
   baseUrl?: string;
   projectKey?: string;
+  organization?: string;
   /** Optional: the public web API answers without one. */
   token?: string;
   fetchFn?: FetchFn;
@@ -36,12 +52,14 @@ const PAGE_SIZE = 500;
 export class SonarClient {
   readonly baseUrl: string;
   readonly projectKey: string;
+  readonly organization: string;
   private readonly token: string | undefined;
   private readonly fetchFn: FetchFn;
 
   constructor(opts: SonarClientOptions = {}) {
     this.baseUrl = (opts.baseUrl ?? target.sonarBaseUrl).replace(/\/+$/, '');
     this.projectKey = opts.projectKey ?? target.sonarProjectKey;
+    this.organization = opts.organization ?? target.sonarOrganization;
     this.token = opts.token;
     this.fetchFn = opts.fetchFn ?? ((url, init) => fetch(url, init));
   }
@@ -61,6 +79,21 @@ export class SonarClient {
       const total = body.paging?.total ?? body.total ?? out.length;
       if (issues.length === 0 || out.length >= Math.min(total, MAX_RESULTS)) return out;
     }
+  }
+
+  /**
+   * The rule's name and, when the API returns one, its description as HTML.
+   * Anonymous requests on SonarQube Cloud get the name only.
+   */
+  async rule(ruleKey: string): Promise<SonarRule> {
+    const body = await this.get<{ rule?: RawRule }>('api/rules/show', {
+      key: ruleKey,
+      organization: this.organization,
+    });
+    const r = body.rule ?? {};
+    const sections = (r.descriptionSections ?? []).map((s) => s.content ?? '').join('\n');
+    const html = r.htmlDesc || sections || r.mdDesc || '';
+    return { key: r.key ?? ruleKey, name: r.name ?? ruleKey, html };
   }
 
   private async get<T>(endpoint: string, params: Record<string, string>): Promise<T> {

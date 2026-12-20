@@ -12,7 +12,9 @@
     "check": "tsc --noEmit && vitest run",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "scout": "tsx src/cli/scout.ts"
+    "scout": "tsx src/cli/scout.ts",
+    "shift:run": "tsx src/shift.ts",
+    "test:crash": "tsx test/crash/crash-test.ts"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",

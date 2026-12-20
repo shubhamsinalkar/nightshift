@@ -34,14 +34,19 @@ export interface LedgerEntry {
   file: string;
   issueKeys: string[];
   status: BatchStatus;
+  /** Fixer calls in the current pass: 1 = first fix, 2 = the counterexample retry. */
   attempts: number;
+  /** Whether the one end-of-shift retry has been used. */
+  retried: boolean;
   model?: string;
   prUrl?: string;
   prNumber?: number;
   reason?: string;
   counterexample?: Counterexample;
+  /** Inputs the differential check ran (for the PR body and the report). */
+  inputs?: number;
   triage?: TriageTag[];
-  /** Every status the batch entered, oldest first, with the reason at that time. */
+  /** One item per change of status or reason, oldest first. */
   history: HistoryItem[];
   updatedAt: string;
 }
@@ -75,9 +80,6 @@ export const IN_PROGRESS: ReadonlySet<BatchStatus> = new Set([
 /** Rejection reasons that the end-of-shift retry may retry. */
 export const RETRYABLE_REASONS: ReadonlySet<string> = new Set(['tests', 'behavior-change']);
 
-/** A batch with this many attempts or more stays rejected. */
-export const MAX_ATTEMPTS = 2;
-
 /** Forward order of the batch pipeline. kept/rejected are both final. */
 const RANK: Record<BatchStatus, number> = {
   planned: 0,
@@ -109,19 +111,19 @@ export function canTransition(entry: TransitionSubject, to: BatchStatus): boolea
   return RANK[to] > RANK[from];
 }
 
-export type TransitionSubject = Pick<LedgerEntry, 'status' | 'attempts' | 'reason'>;
+export type TransitionSubject = Pick<LedgerEntry, 'status' | 'reason' | 'retried'>;
 
 /**
  * Whether a rejected batch may go back to `planned` for the end-of-shift retry
  * with the other Fixer model: only for reason tests or behavior-change, and
- * only while attempts < MAX_ATTEMPTS.
+ * only while `retried` is false.
  */
 export function canRetry(entry: TransitionSubject): boolean {
   return (
     entry.status === 'rejected' &&
     entry.reason !== undefined &&
     RETRYABLE_REASONS.has(entry.reason) &&
-    entry.attempts < MAX_ATTEMPTS
+    !entry.retried
   );
 }
 
@@ -156,7 +158,7 @@ export function writeLedger(file: string, data: LedgerData): void {
 
 export type NewBatch = Pick<LedgerEntry, 'batchId' | 'rule' | 'file' | 'issueKeys'>;
 
-export type EntryPatch = Partial<Omit<LedgerEntry, 'batchId' | 'status' | 'history' | 'updatedAt'>>;
+export type EntryPatch = Partial<Omit<LedgerEntry, 'batchId' | 'status' | 'retried' | 'history' | 'updatedAt'>>;
 
 /**
  * File-backed ledger. Every operation re-reads the file and writes it back
@@ -195,6 +197,7 @@ export class Ledger {
         issueKeys: [...b.issueKeys],
         status: 'planned',
         attempts: 0,
+        retried: false,
         history: [{ status: 'planned', at }],
         updatedAt: at,
       };
@@ -206,10 +209,10 @@ export class Ledger {
 
   /**
    * Moves a batch to `status`, merging `patch`. Throws on a backward move,
-   * except the retry (`rejected` -> `planned`, see canRetry), which increments
-   * `attempts` and clears `reason` and `counterexample`; the old reason stays
-   * in `history`. A status change appends one history item; re-applying the
-   * current status does not.
+   * except the retry (`rejected` -> `planned`, see canRetry), which sets
+   * `retried`, resets `attempts` to 0 and clears the pass's `reason`,
+   * `counterexample` and `inputs`; the old reason stays in `history`. A change
+   * of status or reason appends one history item.
    */
   transition(batchId: string, status: BatchStatus, patch: EntryPatch = {}): LedgerEntry {
     const data = this.read();
@@ -221,12 +224,14 @@ export class Ledger {
     const at = this.now().toISOString();
     const next: LedgerEntry = { ...entry, ...patch, batchId, status, updatedAt: at };
     if (entry.status === 'rejected' && status === 'planned') {
-      next.attempts = entry.attempts + 1;
+      next.attempts = 0;
+      next.retried = true;
       delete next.reason;
       delete next.counterexample;
+      delete next.inputs;
     }
     const history = [...(entry.history ?? [])];
-    if (status !== entry.status) {
+    if (status !== entry.status || next.reason !== entry.reason) {
       const item: HistoryItem = { status, at };
       if (next.reason !== undefined) item.reason = next.reason;
       history.push(item);

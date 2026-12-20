@@ -1,6 +1,8 @@
+import { OmegaStructuredOutputError } from '@future-agi/omega-core';
 import { describe, expect, it, vi } from 'vitest';
 import {
   buildOrderPrompt,
+  logCalls,
   orderBatches,
   orderSchema,
   parseOrderAnswer,
@@ -63,6 +65,28 @@ describe('orderBatches', () => {
   it('caps the length of a fallback reason', async () => {
     const result = await orderBatches(batches, async () => Promise.reject(new Error('x'.repeat(1000))));
     expect(result.fallbackReason!.length).toBeLessThanOrEqual(300);
+  });
+});
+
+describe('logCalls', () => {
+  const unusable = Object.create(OmegaStructuredOutputError.prototype) as Error;
+
+  it.each<[string, ScoutAsk, string, string]>([
+    ['an answer', async () => ({}), 'info', 'ok'],
+    ['an answer that misses the schema', async () => Promise.reject(unusable), 'info', 'ok'],
+    ['a refusal', async () => Promise.reject(new Error('429')), 'warn', 'refused'],
+  ])('logs one agent.call for %s', async (_label, ask, level, result) => {
+    const log = vi.fn();
+    await logCalls(ask, { log }, { batch: 'b', step: 'triage' })('p', {}).catch(() => undefined);
+    expect(log.mock.calls).toEqual([
+      [level, 'agent.call', { batch: 'b', step: 'triage', data: { agent: 'scout', model: 'groq:openai/gpt-oss-20b', result } }],
+    ]);
+  });
+
+  it('passes the answer and the error through', async () => {
+    const logger = { log: vi.fn() };
+    expect(await logCalls(async () => 7, logger)('p', {})).toBe(7);
+    await expect(logCalls(async () => Promise.reject(new Error('boom')), logger)('p', {})).rejects.toThrow('boom');
   });
 });
 
