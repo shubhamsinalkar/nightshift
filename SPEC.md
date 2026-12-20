@@ -88,7 +88,7 @@ Key events: `shift.start`, `heartbeat` (every 60 s), `resume` (names the batch, 
 ```
 Statuses only move forward, with two exceptions:
 - `gate_pending` → `kept` or `rejected` on a later pass.
-- **Retry:** `rejected` → `planned` once, only for reason `tests` or `behavior-change`, during the end-of-shift retry with the other Fixer model. Allowed only while `retried` is `false`; the move sets `retried: true` and resets `attempts` to 0.
+- **Retry:** `rejected` → `planned` once, only for reason `tests`, `behavior-change` or `error`, during the end-of-shift retry with the other Fixer model. Allowed only while `retried` is `false`; the move sets `retried: true` and resets `attempts` to 0.
 
 Field meanings:
 - `attempts`: Fixer calls in the current pass (1 = first fix, 2 = the counterexample retry). It reset on the end-of-shift retry.
@@ -169,6 +169,15 @@ Code computes every number from the ledger and the log. The Reporter writes the 
 5. What went wrong: crashes and resumes (with timestamps), limit sleeps, model fallbacks, Scout fallbacks, errors.
 6. Model usage per Fixer profile.
 7. Needs your decision: PRs to merge, won't-fix items to confirm.
+
+## Requirements found in the M3 review
+
+For M4:
+- **A limit or a lost connection never rejects a batch.** `shift.ts` marks a batch `rejected` (reason `error`) on any thrown error, so the Fixer handles limits, fallback, sleeping and exit `75` retries itself and returns only when it has a result.
+- **No orphan Tirion.** Killing only the shift process leaves its Tirion child editing `work/expr-eval`. Save the child's pid in `state/`, and on startup kill that process tree before touching the clone. The crash test covers this with a long-running stub child.
+
+For M7:
+- **`--fresh` shift.** The ledger, `fix/*` branches and PRs outlive a shift, so a second night would skip finished batches and reuse old fix commits without calling Tirion. `--fresh` archives `state/` (keeping `runs/`), closes open Cobbler PRs and deletes `fix/*` branches locally and on the fork. A resumed shift never does this.
 
 ## Milestones
 
