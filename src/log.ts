@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { appendFileDurable } from './fsutil.ts';
 
 export type LogLevel = 'info' | 'warn' | 'error';
 
@@ -59,13 +60,7 @@ export class Logger {
     if (fields.step !== undefined) line.step = fields.step;
     if (fields.data !== undefined) line.data = fields.data;
 
-    const fd = fs.openSync(this.file, 'a');
-    try {
-      fs.writeSync(fd, `${JSON.stringify(line)}\n`);
-      fs.fsyncSync(fd);
-    } finally {
-      fs.closeSync(fd);
-    }
+    appendFileDurable(this.file, `${JSON.stringify(line)}\n`);
     return line;
   }
 

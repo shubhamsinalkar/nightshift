@@ -42,7 +42,7 @@ export const batching = {
   sourceDir: 'src/',
 } as const;
 
-export const check = {
+export const diffCheck = {
   inputsPerBatch: 2000,
 } as const;
 
@@ -66,7 +66,7 @@ export interface Env {
 export function readEnv(source: NodeJS.ProcessEnv = process.env): Env {
   const pick = (key: keyof Env): string | undefined => {
     const value = source[key]?.trim();
-    return value ? value : undefined;
+    return value || undefined;
   };
   return {
     GROQ_API_KEY: pick('GROQ_API_KEY'),

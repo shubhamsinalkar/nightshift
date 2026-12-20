@@ -86,7 +86,11 @@ Key events: `shift.start`, `heartbeat` (every 60 s), `resume` (names the batch, 
   triage?: { issueKey, verdict: "fix"|"likely_false_positive"|"skip", reason }[],
   updatedAt }
 ```
-Statuses only move forward, except `gate_pending`, which a later pass can move to `kept` or `rejected`.
+Statuses only move forward, with two exceptions:
+- `gate_pending` → `kept` or `rejected` on a later pass.
+- **Retry:** `rejected` → `planned` once, only for reason `tests` or `behavior-change`, during the end-of-shift retry with the other Fixer model. It increments `attempts` and keeps the old reason in `history`. A batch with `attempts` ≥ 2 stays `rejected`.
+
+Each entry also keeps `history: { status, reason?, at }[]` so the report can show what happened before a retry.
 
 ## The agents
 

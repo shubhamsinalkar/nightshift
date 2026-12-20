@@ -41,7 +41,15 @@ export interface LedgerEntry {
   reason?: string;
   counterexample?: Counterexample;
   triage?: TriageTag[];
+  /** Every status the batch entered, oldest first, with the reason at that time. */
+  history: HistoryItem[];
   updatedAt: string;
+}
+
+export interface HistoryItem {
+  status: BatchStatus;
+  reason?: string;
+  at: string;
 }
 
 export interface LedgerData {
@@ -49,8 +57,26 @@ export interface LedgerData {
   batches: Record<string, LedgerEntry>;
 }
 
-/** Statuses after which nothing moves (gate_pending is not one of them). */
+/**
+ * Statuses after which nothing moves (gate_pending is not one of them).
+ * The one exception is the retry, `rejected` -> `planned` (see canRetry).
+ */
 export const TERMINAL: ReadonlySet<BatchStatus> = new Set(['skipped', 'kept', 'rejected']);
+
+/** Statuses of a batch that started and has not finished its workflow run. */
+export const IN_PROGRESS: ReadonlySet<BatchStatus> = new Set([
+  'branched',
+  'fixed',
+  'checked',
+  'pushed',
+  'pr_open',
+]);
+
+/** Rejection reasons that the end-of-shift retry may retry. */
+export const RETRYABLE_REASONS: ReadonlySet<string> = new Set(['tests', 'behavior-change']);
+
+/** A batch with this many attempts or more stays rejected. */
+export const MAX_ATTEMPTS = 2;
 
 /** Forward order of the batch pipeline. kept/rejected are both final. */
 const RANK: Record<BatchStatus, number> = {
@@ -71,13 +97,32 @@ const RANK: Record<BatchStatus, number> = {
  * re-applying the current status is allowed so a re-run step stays
  * idempotent. `skipped` is reachable only from `planned`, and a final status
  * (skipped, kept, rejected) never changes. gate_pending can still become kept
- * or rejected, since those rank after it.
+ * or rejected, since those rank after it. The only backward move is the
+ * retry, `rejected` -> `planned`, allowed when canRetry(entry) holds.
  */
-export function canTransition(from: BatchStatus, to: BatchStatus): boolean {
+export function canTransition(entry: TransitionSubject, to: BatchStatus): boolean {
+  const from = entry.status;
   if (from === to) return true;
+  if (from === 'rejected' && to === 'planned') return canRetry(entry);
   if (TERMINAL.has(from)) return false;
   if (to === 'skipped') return from === 'planned';
   return RANK[to] > RANK[from];
+}
+
+export type TransitionSubject = Pick<LedgerEntry, 'status' | 'attempts' | 'reason'>;
+
+/**
+ * Whether a rejected batch may go back to `planned` for the end-of-shift retry
+ * with the other Fixer model: only for reason tests or behavior-change, and
+ * only while attempts < MAX_ATTEMPTS.
+ */
+export function canRetry(entry: TransitionSubject): boolean {
+  return (
+    entry.status === 'rejected' &&
+    entry.reason !== undefined &&
+    RETRYABLE_REASONS.has(entry.reason) &&
+    entry.attempts < MAX_ATTEMPTS
+  );
 }
 
 export class LedgerTransitionError extends Error {
@@ -111,7 +156,7 @@ export function writeLedger(file: string, data: LedgerData): void {
 
 export type NewBatch = Pick<LedgerEntry, 'batchId' | 'rule' | 'file' | 'issueKeys'>;
 
-export type EntryPatch = Partial<Omit<LedgerEntry, 'batchId' | 'status' | 'updatedAt'>>;
+export type EntryPatch = Partial<Omit<LedgerEntry, 'batchId' | 'status' | 'history' | 'updatedAt'>>;
 
 /**
  * File-backed ledger. Every operation re-reads the file and writes it back
@@ -142,6 +187,7 @@ export class Ledger {
     let changed = false;
     for (const b of batches) {
       if (data.batches[b.batchId]) continue;
+      const at = this.now().toISOString();
       data.batches[b.batchId] = {
         batchId: b.batchId,
         rule: b.rule,
@@ -149,7 +195,8 @@ export class Ledger {
         issueKeys: [...b.issueKeys],
         status: 'planned',
         attempts: 0,
-        updatedAt: this.now().toISOString(),
+        history: [{ status: 'planned', at }],
+        updatedAt: at,
       };
       changed = true;
     }
@@ -157,21 +204,34 @@ export class Ledger {
     return data;
   }
 
-  /** Moves a batch to `status`, merging `patch`. Throws on a backward move. */
+  /**
+   * Moves a batch to `status`, merging `patch`. Throws on a backward move,
+   * except the retry (`rejected` -> `planned`, see canRetry), which increments
+   * `attempts` and clears `reason` and `counterexample`; the old reason stays
+   * in `history`. A status change appends one history item; re-applying the
+   * current status does not.
+   */
   transition(batchId: string, status: BatchStatus, patch: EntryPatch = {}): LedgerEntry {
     const data = this.read();
     const entry = data.batches[batchId];
     if (!entry) throw new Error(`Unknown batch ${batchId}`);
-    if (!canTransition(entry.status, status)) {
+    if (!canTransition(entry, status)) {
       throw new LedgerTransitionError(batchId, entry.status, status);
     }
-    const next: LedgerEntry = {
-      ...entry,
-      ...patch,
-      batchId,
-      status,
-      updatedAt: this.now().toISOString(),
-    };
+    const at = this.now().toISOString();
+    const next: LedgerEntry = { ...entry, ...patch, batchId, status, updatedAt: at };
+    if (entry.status === 'rejected' && status === 'planned') {
+      next.attempts = entry.attempts + 1;
+      delete next.reason;
+      delete next.counterexample;
+    }
+    const history = [...(entry.history ?? [])];
+    if (status !== entry.status) {
+      const item: HistoryItem = { status, at };
+      if (next.reason !== undefined) item.reason = next.reason;
+      history.push(item);
+    }
+    next.history = history;
     data.batches[batchId] = next;
     writeLedger(this.file, data);
     return next;
@@ -184,10 +244,13 @@ export class Ledger {
     return this.transition(batchId, entry.status, patch);
   }
 
-  /** The batch started but not finished, if any (not planned, not final, not gate_pending). */
+  /** Sends a rejected batch back to `planned` for the end-of-shift retry. */
+  retry(batchId: string, patch: EntryPatch = {}): LedgerEntry {
+    return this.transition(batchId, 'planned', patch);
+  }
+
+  /** The batch started but not finished, if any (see IN_PROGRESS). */
   inProgress(): LedgerEntry | undefined {
-    return this.all().find(
-      (e) => e.status !== 'planned' && e.status !== 'gate_pending' && !TERMINAL.has(e.status),
-    );
+    return this.all().find((e) => IN_PROGRESS.has(e.status));
   }
 }

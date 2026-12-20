@@ -25,6 +25,20 @@ export function writeFileAtomic(file: string, data: string): void {
   }
 }
 
+/**
+ * Appends `data` to `file` and fsyncs it before returning, so a crash right
+ * after the call never loses the appended bytes. Creates the file if needed.
+ */
+export function appendFileDurable(file: string, data: string): void {
+  const fd = fs.openSync(file, 'a');
+  try {
+    fs.writeSync(fd, data);
+    fs.fsyncSync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
 /** Writes JSON atomically, pretty-printed with a trailing newline. */
 export function writeJsonAtomic(file: string, value: unknown): void {
   writeFileAtomic(file, `${JSON.stringify(value, null, 2)}\n`);
