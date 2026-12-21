@@ -19,6 +19,7 @@
     "shift": "tsx src/supervisor.ts",
     "shift:run": "tsx src/shift.ts",
     "preflight": "tsx src/preflight.ts",
+    "dashboard": "tsx src/dashboard.ts",
     "test:crash": "tsx test/crash/crash-test.ts"
   },
   "devDependencies": {
