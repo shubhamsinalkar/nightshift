@@ -154,6 +154,7 @@ export async function fixStep(batch: Batch, deps: BatchDeps): Promise<StepOutput
     file: batch.file,
     issues,
     cwd: deps.git.cwd,
+    ...(entry.retried && entry.model ? { avoidModel: entry.model } : {}),
   });
   if (!(await commitFix(deps, entry, issues.length, false))) {
     entry = deps.ledger.transition(batch.batchId, 'rejected', { reason: 'no-change', model: result.model });

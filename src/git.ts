@@ -89,9 +89,13 @@ export class Git {
     return r.code === 1;
   }
 
-  /** `git push -u origin <branch>`; pushing a branch that is already up to date is a no-op. */
-  async push(branch: string): Promise<void> {
-    await this.raw(['push', '-u', 'origin', branch]);
+  /**
+   * `git push -u origin <branch>`; pushing a branch that is already up to date
+   * is a no-op. `force` (the end-of-shift retry rewrote the branch) uses
+   * `--force-with-lease`.
+   */
+  async push(branch: string, force = false): Promise<void> {
+    await this.raw(['push', '-u', ...(force ? ['--force-with-lease'] : []), 'origin', branch]);
   }
 
   async commit(message: string): Promise<void> {

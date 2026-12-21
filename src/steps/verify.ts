@@ -131,7 +131,7 @@ export function createVerifier(options: VerifierOptions): Verifier {
       const tests = await runTests(cwd);
       options.logger.info('verify.tests', { ...at, data: { ok: tests.ok, ...(tests.ok ? {} : { tail: tests.tail }) } });
       if (!tests.ok) return { status: 'rejected', reason: 'tests' };
-      await new Git(cwd).push(branch);
+      await new Git(cwd).push(branch, entry.retried);
       options.logger.info('verify.push', { ...at, data: { branch } });
       ledger.transition(batchId, 'pushed');
     }

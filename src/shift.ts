@@ -15,18 +15,21 @@ import { parseArgs } from 'node:util';
 import { createGroqScout, logCalls, TRIAGE_INSTRUCTIONS, plainRuleText, triageBatch, type ScoutAsk } from './agents/scout.ts';
 import { type Batch, type BatchesFile, loadOrBuildBatches, readBatchesFile } from './batches.ts';
 import { CheckpointStore } from './checkpoints.ts';
-import { makePaths, type Paths, readEnv, ROOT, runDateFolder, target, timing } from './config.ts';
+import { makePaths, type Paths, paths as realPaths, readEnv, ROOT, runDateFolder, target, timing } from './config.ts';
 import { writeJsonAtomic } from './fsutil.ts';
 import { Git } from './git.ts';
-import { IN_PROGRESS, Ledger, TERMINAL } from './ledger.ts';
+import { canRetry, IN_PROGRESS, Ledger, TERMINAL } from './ledger.ts';
 import { Logger } from './log.ts';
 import { reapOrphan } from './orphan.ts';
 import { buildBatchesFile } from './plan.ts';
 import { sleep } from './proc.ts';
 import { SonarClient } from './sonar.ts';
-import { stubChecker } from './steps/check.ts';
-import { createStubFixer, FixerUnavailableError } from './steps/fix.ts';
-import { stubVerifier } from './steps/verify.ts';
+import { createGroqReporter } from './agents/reporter.ts';
+import { Gh } from './gh.ts';
+import { writeMorningReport } from './morning.ts';
+import { createDiffChecker, stubChecker } from './steps/check.ts';
+import { createStubFixer, createTirionFixer, FixerUnavailableError } from './steps/fix.ts';
+import { createVerifier, type GateApi, recheckGate, stubVerifier } from './steps/verify.ts';
 import { type BatchDeps, isDone, resumableCheckpoint, runBatch, stepToResume } from './workflow.ts';
 
 export interface ShiftState {
@@ -86,7 +89,35 @@ export interface ShiftOptions {
   deps: (ctx: { ledger: Ledger; logger: Logger; git: Git; checkpoints: CheckpointStore; endsAt: number }) => BatchDeps;
   /** Builds batches.json when this shift has none yet. */
   buildBatches: (ctx: { logger: Logger }) => Promise<BatchesFile>;
+  /**
+   * The quality gate. With it, a shift that has no planned batch left re-checks
+   * `gate_pending` batches, retries `rejected` ones once, then idles and
+   * re-asks SonarQube every `recheckMs`. Without it (the stub), it only idles.
+   */
+  gate?: GateApi;
+  recheckMs?: number;
+  /** Called at the end time, before `shift.end` is logged: writes the morning report. */
+  onEnd?: (ctx: { state: ShiftState; ledger: Ledger; logger: Logger; batches: BatchesFile }) => Promise<void>;
   now?: () => Date;
+}
+
+/**
+ * The end-of-shift pass: asks again about `gate_pending` batches and sends
+ * each rejected batch that may retry back to `planned`, once (see canRetry).
+ * True when a batch is planned again.
+ */
+export async function settleBatches(ledger: Ledger, gate: GateApi, logger: Logger): Promise<boolean> {
+  for (const entry of ledger.all().filter((e) => e.status === 'gate_pending')) {
+    const after = await recheckGate(entry, ledger, gate);
+    if (after.status !== entry.status) logger.info('gate.recheck', { batch: entry.batchId, data: { status: after.status, reason: after.reason } });
+  }
+  let planned = false;
+  for (const entry of ledger.all().filter((e) => canRetry(e))) {
+    ledger.retry(entry.batchId);
+    logger.info('batch.retry', { batch: entry.batchId, data: { reason: entry.reason, previousModel: entry.model } });
+    planned = true;
+  }
+  return planned;
 }
 
 export async function runShift(opts: ShiftOptions): Promise<void> {
@@ -142,12 +173,21 @@ export async function runShift(opts: ShiftOptions): Promise<void> {
 
   const endsAt = Date.parse(state.endsAt);
   const remaining = (): number => endsAt - now().getTime();
+  const recheckMs = opts.recheckMs ?? timing.idleSonarRecheckMs;
+  let lastSettle = Number.NEGATIVE_INFINITY;
   try {
     while (remaining() > 0) {
       const batch = nextBatch(batches.batches, ledger, state.currentBatch);
       if (!batch) {
         if (opts.exitWhenDone) break;
-        // M7: re-check gate_pending, retry rejected batches, re-check SonarQube.
+        if (opts.gate && now().getTime() - lastSettle >= recheckMs) {
+          lastSettle = now().getTime();
+          try {
+            if (await settleBatches(ledger, opts.gate, logger)) continue;
+          } catch (err) {
+            logger.warn('settle.error', { data: { message: (err instanceof Error ? err.message : String(err)).slice(0, 300) } });
+          }
+        }
         await sleep(Math.min(opts.heartbeatMs, remaining()));
         continue;
       }
@@ -188,6 +228,13 @@ export async function runShift(opts: ShiftOptions): Promise<void> {
   for (const e of ledger.all()) counts[e.status] = (counts[e.status] ?? 0) + 1;
   state.endedAt = now().toISOString();
   save();
+  if (opts.onEnd) {
+    try {
+      await opts.onEnd({ state, ledger, logger, batches: batches });
+    } catch (err) {
+      logger.error('report.error', { data: { message: (err instanceof Error ? err.message : String(err)).slice(0, 500) } });
+    }
+  }
   logger.info('shift.end', { data: { endedAt: state.endedAt, counts } });
 }
 
@@ -233,18 +280,16 @@ async function main(): Promise<void> {
       'stub-child': { type: 'boolean', default: false },
     },
   });
-  if (!values.stub) {
-    throw new Error('Only --stub is available until M7 wires the real check (createDiffChecker), Verifier (createVerifier) and Fixer into the shift.');
-  }
-  if (!values.home || !values.target) {
+  const real = !values.stub;
+  if (!real && (!values.home || !values.target)) {
     throw new Error('--stub needs --home <dir> and --target <dir>: stub results must not reach the real ledger or clone.');
   }
-  const p = makePaths(path.resolve(values.home), path.resolve(values.target));
-  // The Scout is opt-in here, so a stub run (the crash test) stays offline even when keys are set.
+  const p = real ? realPaths : makePaths(path.resolve(values.home!), path.resolve(values.target!));
+  // The Scout is opt-in in a stub run, so the crash test stays offline even when keys are set.
   const envFile = path.join(ROOT, '.env');
-  if (values.scout && fs.existsSync(envFile)) process.loadEnvFile(envFile);
+  if ((real || values.scout) && fs.existsSync(envFile)) process.loadEnvFile(envFile);
   const env = readEnv();
-  const groqKey = values.scout ? env.GROQ_API_KEY : undefined;
+  const groqKey = real || values.scout ? env.GROQ_API_KEY : undefined;
   const sonar = new SonarClient({ token: env.SONAR_TOKEN });
   const num = (v: string | undefined, name: string): number => {
     const n = Number(v);
@@ -267,7 +312,15 @@ async function main(): Promise<void> {
       const ask = groqKey ? logCalls(createGroqScout({ apiKey: groqKey }), logger) : undefined;
       return (await buildBatchesFile({ sonar, ask })).data;
     },
-    deps: ({ ledger, logger, git, checkpoints }) => ({
+    ...(real
+      ? {
+          gate: sonar,
+          onEnd: async (ctx: Parameters<NonNullable<ShiftOptions['onEnd']>>[0]) => {
+            await writeMorningReport(ctx, p, groqKey ? logCalls(createGroqReporter({ apiKey: groqKey }), ctx.logger) : undefined);
+          },
+        }
+      : {}),
+    deps: ({ ledger, logger, git, checkpoints, endsAt }) => ({
       ledger,
       logger,
       git,
@@ -280,12 +333,21 @@ async function main(): Promise<void> {
         target.defaultBranch,
         groqKey ? createGroqScout({ apiKey: groqKey, instructions: TRIAGE_INSTRUCTIONS }) : undefined,
       ),
-      fixer: createStubFixer({
-        delayMs: num(values['stub-delay-ms'], 'stub-delay-ms'),
-        ...(values['stub-child'] ? { childPidFile: p.fixerPid } : {}),
-      }),
-      checker: stubChecker,
-      verifier: stubVerifier,
+      fixer: real
+        ? createTirionFixer({
+            logger,
+            describeRule: (ruleKey) => ruleSummary(sonar, ruleKey),
+            pidFile: p.fixerPid,
+            deadline: endsAt,
+          })
+        : createStubFixer({
+            delayMs: num(values['stub-delay-ms'], 'stub-delay-ms'),
+            ...(values['stub-child'] ? { childPidFile: p.fixerPid } : {}),
+          }),
+      checker: real ? createDiffChecker({ baseDir: p.base }) : stubChecker,
+      verifier: real
+        ? createVerifier({ logger, pr: new Gh(target.repo), gate: sonar, baseBranch: target.defaultBranch })
+        : stubVerifier,
     }),
   });
 }

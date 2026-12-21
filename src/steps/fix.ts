@@ -21,6 +21,8 @@ export interface FixRequest {
   cwd: string;
   /** Set on the second try after a differential check found a difference. */
   counterexample?: Counterexample;
+  /** The model that fixed this batch before (the end-of-shift retry): the other one is tried first. */
+  avoidModel?: string;
 }
 
 export interface FixResult {
@@ -114,9 +116,16 @@ interface Job {
   cwd: string;
   prompt: string;
   log: { batch: string; step: string };
+  /** The profiles in the order they are tried. */
+  choices: readonly FixerModel[];
 }
 
 const CHOICES: readonly FixerModel[] = [models.fixer, models.fixerBackup];
+
+/** CHOICES, with the model to avoid last (a stable sort keeps the rest in order). */
+export function orderChoices(avoidModel: string | undefined): FixerModel[] {
+  return [...CHOICES].sort((a, b) => Number(a.model === avoidModel) - Number(b.model === avoidModel));
+}
 
 const EVENT_OF = { limit: 'fixer.limit', connection: 'fixer.connection_lost', failed: 'fixer.error' } as const;
 
@@ -152,14 +161,15 @@ class TirionFixer {
       cwd: req.cwd,
       prompt: buildFixPrompt(req, ruleText),
       log: { batch: req.batchId, step: req.counterexample ? 'check' : 'fix' },
+      choices: orderChoices(req.avoidModel),
     };
   }
 
   /** The model that fixed the batch; undefined when no profile is available. */
   private async tryProfiles(job: Job): Promise<string | undefined> {
-    for (const choice of CHOICES) {
+    for (const choice of job.choices) {
       if ((this.blockedUntil.get(choice.profile) ?? 0) > this.now()) continue;
-      const isBackup = choice !== CHOICES[0];
+      const isBackup = choice.profile !== models.fixer.profile;
       if (isBackup) this.opts.logger.log('warn', 'fixer.fallback', { ...job.log, data: { ...choice } });
       const outcome = await this.attempt(job, choice);
       if (outcome.kind === 'done') return choice.model;

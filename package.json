@@ -16,7 +16,9 @@
     "fix": "tsx src/cli/fix.ts",
     "check-diff": "tsx src/cli/check-diff.ts",
     "verify": "tsx src/cli/verify.ts",
+    "shift": "tsx src/supervisor.ts",
     "shift:run": "tsx src/shift.ts",
+    "preflight": "tsx src/preflight.ts",
     "test:crash": "tsx test/crash/crash-test.ts"
   },
   "devDependencies": {

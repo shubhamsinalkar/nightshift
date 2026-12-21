@@ -20,9 +20,10 @@ export function logCalls(
   logger: Pick<Logger, 'log'>,
   fields: { batch?: string; step?: string } = {},
   model: string = models.agents,
+  agentName = 'scout',
 ): ScoutAsk {
   const record = (result: 'ok' | 'refused'): void => {
-    logger.log(result === 'ok' ? 'info' : 'warn', 'agent.call', { ...fields, data: { agent: 'scout', model, result } });
+    logger.log(result === 'ok' ? 'info' : 'warn', 'agent.call', { ...fields, data: { agent: agentName, model, result } });
   };
   return async (prompt, schema) => {
     let answer: unknown;

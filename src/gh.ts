@@ -57,6 +57,16 @@ export class Gh implements PrApi {
     return list[0];
   }
 
+  /** Every open pull request, with its head branch. */
+  async listOpen(): Promise<{ number: number; headRefName: string }[]> {
+    const out = await this.ok(['pr', 'list', '--repo', this.repo, '--state', 'open', '--limit', '200', '--json', 'number,headRefName']);
+    return JSON.parse(out || '[]') as { number: number; headRefName: string }[];
+  }
+
+  async close(number: number, comment: string): Promise<void> {
+    await this.ok(['pr', 'close', String(number), '--repo', this.repo, '--comment', comment]);
+  }
+
   /** Opens a pull request; the body goes in on stdin, so it needs no quoting. */
   async create(pr: NewPr): Promise<PrRef> {
     const out = await this.ok(
