@@ -234,7 +234,7 @@ async function main(): Promise<void> {
     },
   });
   if (!values.stub) {
-    throw new Error('Only --stub is available until the real Verifier (M6) exists; wire createDiffChecker in then.');
+    throw new Error('Only --stub is available until M7 wires the real check (createDiffChecker), Verifier (createVerifier) and Fixer into the shift.');
   }
   if (!values.home || !values.target) {
     throw new Error('--stub needs --home <dir> and --target <dir>: stub results must not reach the real ledger or clone.');

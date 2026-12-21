@@ -63,6 +63,8 @@ export const timing = {
   gatePollMs: MINUTE,
   gateTimeoutMs: 15 * MINUTE,
   idleSonarRecheckMs: 15 * MINUTE,
+  /** The target's `npm test` (a build plus mocha). */
+  testTimeoutMs: 10 * MINUTE,
   fixerTimeoutSec: 900,
   /** How long past its own --timeout Tirion may run before Cobbler kills it. */
   fixerKillGraceMs: 2 * MINUTE,

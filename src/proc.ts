@@ -63,6 +63,15 @@ export function run(cmd: string, args: readonly string[], opts: RunOptions = {})
   });
 }
 
+/**
+ * How to run `npm <args>` with `shell: false`: on Windows npm is a `.cmd`
+ * file, which only `cmd.exe` can start.
+ */
+export function npmCommand(args: readonly string[], platform: NodeJS.Platform = process.platform): [string, string[]] {
+  if (platform === 'win32') return ['cmd.exe', ['/d', '/s', '/c', 'npm', ...args]];
+  return ['npm', [...args]];
+}
+
 /** The command that kills a process tree on this platform. */
 export function killTreeCommand(pid: number, platform: NodeJS.Platform = process.platform): [string, string[]] | undefined {
   if (platform === 'win32') return ['taskkill', ['/PID', String(pid), '/T', '/F']];

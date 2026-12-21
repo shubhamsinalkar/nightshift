@@ -233,7 +233,7 @@ export async function checkStep(batch: Batch, deps: BatchDeps): Promise<StepOutp
 }
 
 /** 4. verify: tests, push, PR, gate (the Verifier records pushed / pr_open itself). */
-export async function verifyStep(batch: Batch, deps: BatchDeps): Promise<StepOutput> {
+export async function verifyStep(batch: Batch, deps: Pick<BatchDeps, 'ledger' | 'git' | 'verifier'>): Promise<StepOutput> {
   let entry = mustGet(deps.ledger, batch.batchId);
   if (isDone(entry.status)) return out(entry, 'done');
   if (!reached(entry.status, 'checked')) throw new Error(`verify needs a checked batch, ${batch.batchId} is ${entry.status}`);

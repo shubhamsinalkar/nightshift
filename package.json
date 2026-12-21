@@ -15,6 +15,7 @@
     "scout": "tsx src/cli/scout.ts",
     "fix": "tsx src/cli/fix.ts",
     "check-diff": "tsx src/cli/check-diff.ts",
+    "verify": "tsx src/cli/verify.ts",
     "shift:run": "tsx src/shift.ts",
     "test:crash": "tsx test/crash/crash-test.ts"
   },

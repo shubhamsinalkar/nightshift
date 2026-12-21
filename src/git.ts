@@ -89,6 +89,11 @@ export class Git {
     return r.code === 1;
   }
 
+  /** `git push -u origin <branch>`; pushing a branch that is already up to date is a no-op. */
+  async push(branch: string): Promise<void> {
+    await this.raw(['push', '-u', 'origin', branch]);
+  }
+
   async commit(message: string): Promise<void> {
     await this.raw(['commit', '-m', message]);
   }

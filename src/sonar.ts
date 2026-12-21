@@ -96,6 +96,18 @@ export class SonarClient {
     return { key: r.key ?? ruleKey, name: r.name ?? ruleKey, html };
   }
 
+  /**
+   * The quality gate of a pull request: `OK`, `ERROR`, or `NONE` while the
+   * analysis has not finished. The endpoint answers without a token.
+   */
+  async gateStatus(prNumber: number): Promise<string> {
+    const body = await this.get<{ projectStatus?: { status?: string } }>('api/qualitygates/project_status', {
+      projectKey: this.projectKey,
+      pullRequest: String(prNumber),
+    });
+    return body.projectStatus?.status ?? 'NONE';
+  }
+
   private async get<T>(endpoint: string, params: Record<string, string>): Promise<T> {
     const url = `${this.baseUrl}/${endpoint}?${new URLSearchParams(params).toString()}`;
     const headers: Record<string, string> = { Accept: 'application/json' };
