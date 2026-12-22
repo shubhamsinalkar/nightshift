@@ -10,6 +10,9 @@ node_modules/
 state/
 state-archive/
 
+# Demo recordings
+demo/
+
 # Target clone (work/expr-eval) and base worktree (work/base)
 work/
 

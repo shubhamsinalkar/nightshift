@@ -20,6 +20,8 @@
     "shift:run": "tsx src/shift.ts",
     "preflight": "tsx src/preflight.ts",
     "dashboard": "tsx src/dashboard.ts",
+    "record-demo": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/record-demo.ps1",
+    "triage-dry": "tsx src/cli/triage-dry.ts",
     "test:crash": "tsx test/crash/crash-test.ts"
   },
   "devDependencies": {
