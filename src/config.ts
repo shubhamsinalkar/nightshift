@@ -71,6 +71,8 @@ export const timing = {
   fixerRetryDelayMs: MINUTE,
   fixerRetries: 3,
   limitDefaultSleepMs: 30 * MINUTE,
+  /** How long a Fixer profile is left alone after its connection stayed lost. */
+  connectionSleepMs: 5 * MINUTE,
 } as const;
 
 export const batching = {

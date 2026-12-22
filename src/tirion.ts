@@ -1,5 +1,6 @@
 /** A thin wrapper over headless Tirion: arguments, result parsing, limit detection. */
 import { timing } from './config.ts';
+import { isNetworkError } from './network.ts';
 import { runTracked } from './orphan.ts';
 import type { RunResult } from './proc.ts';
 
@@ -150,7 +151,8 @@ export function classifyRun(run: TirionRun, edited: boolean): Outcome {
     const resetsInMs = parseResetsIn(text);
     return resetsInMs === undefined ? { kind: 'limit', detail: phrase } : { kind: 'limit', detail: phrase, resetsInMs };
   }
-  if (run.exitCode === 75 || run.classification === 'connection_lost') {
+  // Tirion can also give up reconnecting with a plain exit 1 `failure`.
+  if (run.exitCode === 75 || run.classification === 'connection_lost' || (!succeeded && isNetworkError(run.error))) {
     return { kind: 'connection', detail: run.error.slice(0, 300) };
   }
   // --timeout expiring while Tirion retries the provider is how a limit can look.

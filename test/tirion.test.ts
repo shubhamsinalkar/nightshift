@@ -116,6 +116,11 @@ describe('classifyRun: limit detection', () => {
     expect(classifyRun(run({ timedOut: true, classification: undefined }), true).kind).toBe('limit');
   });
 
+  it('reads a run that gave up reconnecting as a lost connection', () => {
+    const error = "provider stream failed: Claude's service didn't take the request · try again in a moment; gave up after 5 reconnect attempts over 24s; try again";
+    expect(classifyRun(run({ classification: 'failure', error }), false).kind).toBe('connection');
+  });
+
   it('tells lost connections, other failures and clean runs apart', () => {
     expect(classifyRun(run({ exitCode: 75, classification: 'connection_lost' }), false).kind).toBe('connection');
     expect(classifyRun(run({ exitCode: 75, classification: 'cancelled' }), false).kind).toBe('connection');

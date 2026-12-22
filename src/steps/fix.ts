@@ -206,7 +206,8 @@ class TirionFixer {
 
   private block(job: Job, choice: FixerModel, outcome: Exclude<Outcome, { kind: 'done' }>): void {
     const resetsInMs = outcome.kind === 'limit' ? outcome.resetsInMs : undefined;
-    const until = this.now() + (resetsInMs ?? timing.limitDefaultSleepMs);
+    const fallbackMs = outcome.kind === 'connection' ? timing.connectionSleepMs : timing.limitDefaultSleepMs;
+    const until = this.now() + (resetsInMs ?? fallbackMs);
     this.blockedUntil.set(choice.profile, until);
     this.opts.logger.log('warn', EVENT_OF[outcome.kind], {
       ...job.log,

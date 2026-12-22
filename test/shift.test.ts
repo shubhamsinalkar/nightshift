@@ -159,6 +159,37 @@ describe('runShift (in process, stub fixer)', () => {
     expect(events.at(-1)).toBe('shift.end');
   }, 60_000);
 
+  it('waits out a lost connection and finishes the same batch, but rejects other errors', async () => {
+    await makeTargetRepo(p.target);
+    const base = options();
+    const failures: Record<string, string[]> = {
+      'S7773__alpha': ['git push failed (128): Could not resolve host: github.com', 'gh pr create failed (1): error connecting to api.github.com'],
+      'S7773__beta': ['permission denied'],
+    };
+
+    await runShift({
+      ...base,
+      networkRetryMs: 10,
+      deps: (ctx) => ({
+        ...base.deps(ctx),
+        verifier: async ({ entry }) => {
+          const message = failures[entry.batchId]?.shift();
+          if (message) throw new Error(message);
+          return { status: 'kept' };
+        },
+      }),
+    });
+
+    const entries = new Ledger(p.ledger).all();
+    expect(entries.map((e) => e.status)).toEqual(['kept', 'rejected', 'kept']);
+    expect(entries[1]?.reason).toBe('error');
+    const lines = shiftLog();
+    expect(lines.filter((l) => l.event === 'network.wait')).toHaveLength(1);
+    expect(lines.filter((l) => l.event === 'batch.error').map((l) => l.batch)).toEqual(['S7773__beta']);
+    // The finished steps of the waiting batch did not run again.
+    expect(lines.filter((l) => l.event === 'step.start' && l.batch === 'S7773__alpha' && l.step === 'fix')).toHaveLength(1);
+  }, 60_000);
+
   it('on resume, does not run a batch again that finished just before the kill', async () => {
     await makeTargetRepo(p.target);
     writeJsonAtomic(p.batches, { ...fixtureBatchesFile(), runId: 'shift-x' });

@@ -38,7 +38,8 @@ Failure handling:
   let the next start resume the batch where it stopped. Every step is
   idempotent, so there are no duplicate commits, pushes or PRs.
 - A **Fixer limit** switches to the backup profile; if both are limited, Cobbler
-  sleeps until the reset. A lost connection is retried. Neither rejects a batch.
+  sleeps until the reset. A lost connection (Tirion, `git push` or `gh`) is
+  waited out and the same batch is tried again. Neither rejects a batch.
 - A rejected batch (reason `tests`, `behavior-change` or `error`) gets **one**
   retry at the end of the shift, with the other Fixer model.
 

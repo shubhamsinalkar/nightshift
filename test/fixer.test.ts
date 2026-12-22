@@ -138,6 +138,14 @@ describe('createTirionFixer', () => {
     expect(named()).toEqual(['fixer.limit', 'fixer.fallback', 'fixer.limit', 'fixer.sleep', 'fixer.fallback']);
   }, 30_000);
 
+  it('looks again after 5 minutes when neither profile can be reached', async () => {
+    const lost = failure('connection lost', 75);
+    await fixer([lost, lost, lost, lost, lost, lost, lost, lost, 'edit'])(request(git.cwd));
+    // The primary is free again 5 minutes after it was blocked; the backup's 3 retries used 3 of them.
+    expect(sleeps.at(-1)).toBe(2 * 60_000);
+    expect(named()).toContain('fixer.sleep');
+  }, 30_000);
+
   it('never waits past the deadline', async () => {
     const fix = fixer([failure('out of quota'), failure('high demand')], { deadline: 1_000_000 + 60_000 });
     await expect(fix(request(git.cwd))).rejects.toBeInstanceOf(FixerUnavailableError);

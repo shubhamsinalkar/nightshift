@@ -88,6 +88,9 @@ export function collectIncidents(lines: readonly LogLine[], opts: { batchesFallb
       case 'fixer.unavailable':
         add(l, 'error', `No Fixer available${where}: ${text(d.message)}`.slice(0, 300));
         break;
+      case 'network.wait':
+        add(l, 'connection', `Network unreachable${where}; waited and tried again: ${text(d.message)}`.slice(0, 300));
+        break;
       case 'batch.error':
         add(l, 'error', `Batch error${where}: ${text(d.message)}`.slice(0, 300));
         break;

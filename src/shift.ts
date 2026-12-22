@@ -20,6 +20,7 @@ import { writeJsonAtomic } from './fsutil.ts';
 import { Git } from './git.ts';
 import { canRetry, IN_PROGRESS, Ledger, TERMINAL } from './ledger.ts';
 import { Logger } from './log.ts';
+import { isNetworkError } from './network.ts';
 import { reapOrphan } from './orphan.ts';
 import { buildBatchesFile } from './plan.ts';
 import { sleep } from './proc.ts';
@@ -96,6 +97,8 @@ export interface ShiftOptions {
    */
   gate?: GateApi;
   recheckMs?: number;
+  /** How long to wait before a batch that lost the connection is tried again. */
+  networkRetryMs?: number;
   /** Called at the end time, before `shift.end` is logged: writes the morning report. */
   onEnd?: (ctx: { state: ShiftState; ledger: Ledger; logger: Logger; batches: BatchesFile }) => Promise<void>;
   now?: () => Date;
@@ -175,6 +178,8 @@ export async function runShift(opts: ShiftOptions): Promise<void> {
   const remaining = (): number => endsAt - now().getTime();
   const recheckMs = opts.recheckMs ?? timing.idleSonarRecheckMs;
   let lastSettle = Number.NEGATIVE_INFINITY;
+  const networkRetryMs = opts.networkRetryMs ?? timing.fixerRetryDelayMs;
+  let offline = false; // logs `network.wait` once per outage, not once per try
   try {
     while (remaining() > 0) {
       const batch = nextBatch(batches.batches, ledger, state.currentBatch);
@@ -203,6 +208,7 @@ export async function runShift(opts: ShiftOptions): Promise<void> {
       }
       try {
         await runBatch(batch, deps);
+        offline = false;
       } catch (err) {
         if (err instanceof FixerUnavailableError) {
           // Not the batch's fault: it keeps its status and checkpoint for the next shift.
@@ -210,6 +216,14 @@ export async function runShift(opts: ShiftOptions): Promise<void> {
           break;
         }
         const message = err instanceof Error ? err.message : String(err);
+        if (isNetworkError(message)) {
+          // Keeps its status and checkpoint; the same batch is tried again.
+          if (!offline) logger.warn('network.wait', { batch: batch.batchId, data: { message: message.slice(0, 300) } });
+          offline = true;
+          await sleep(Math.min(networkRetryMs, remaining()));
+          continue;
+        }
+        offline = false;
         logger.error('batch.error', { batch: batch.batchId, data: { message: message.slice(0, 1000) } });
         const entry = ledger.get(batch.batchId);
         if (entry && !TERMINAL.has(entry.status)) {

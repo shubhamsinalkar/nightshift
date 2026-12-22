@@ -2,6 +2,8 @@
 #
 #   npm.cmd run record-demo               5-second test recording, starts no shift
 #   npm.cmd run record-demo -- -Hours 6   real shift, records and joins the clips
+#   npm.cmd run record-demo -- -Finish demo/<folder>
+#                                         re-records only the ending, starts no shift
 #
 # Needs ffmpeg on PATH. It records the WHOLE screen, so close private windows.
 # Once, in the middle of a Fixer (Tirion) call, it kills the shift process; the
@@ -9,7 +11,9 @@
 param(
   # 0 (the default) starts no shift: only an explicit -Hours does.
   [double]$Hours = 0,
-  [switch]$Fresh
+  [switch]$Fresh,
+  # An existing recording folder whose report and web page clips to record again.
+  [string]$Finish = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -21,8 +25,18 @@ if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
 }
 
 # Relative paths only: the folder name of this repo may contain spaces.
-$out = 'demo/' + (Get-Date -Format 'yyyyMMdd-HHmmss')
-New-Item -ItemType Directory -Force -Path $out | Out-Null
+if ($Finish) {
+  $out = $Finish.TrimEnd('/', '\')
+  if (-not (Test-Path "$out/2-restart.mp4")) { throw "$out holds no recording to finish." }
+} else {
+  $out = 'demo/' + (Get-Date -Format 'yyyyMMdd-HHmmss')
+  New-Item -ItemType Directory -Force -Path $out | Out-Null
+}
+
+$pages = @(
+  'https://github.com/shubhamsinalkar/expr-eval/pulls',
+  'https://sonarcloud.io/dashboard?id=shubhamsinalkar_expr-eval&pullRequest=3'
+)
 
 function Start-Clip([string]$name, [int]$seconds) {
   $ffArgs = "-y -loglevel error -f gdigrab -framerate 10 -t $seconds -i desktop " +
@@ -42,6 +56,56 @@ function Read-Json([string]$file) {
 
 function Open-Terminal([string]$command) {
   Start-Process powershell -ArgumentList '-NoExit', '-NoProfile', '-Command', $command -WorkingDirectory $root
+}
+
+# Records the morning report and the web pages, then joins every clip.
+function Save-Ending([string]$reportName, [int]$reportSeconds) {
+  $shift = Read-Json 'state/shift.json'
+  $date = ([datetime]$shift.startedAt).ToLocalTime().ToString('yyyy-MM-dd')
+  # Chrome shows a .txt file in its new window; Notepad can stay minimised.
+  Get-Content "runs/$date/morning-report.md" -Raw -Encoding utf8 | Set-Content "$out/morning-report.txt" -Encoding utf8
+  $report = ([uri](Resolve-Path "$out/morning-report.txt").ProviderPath).AbsoluteUri
+  # Minimising everything first puts the window opened next on top.
+  $desktop = New-Object -ComObject Shell.Application
+  $desktop.MinimizeAll()
+  Start-Sleep -Seconds 2
+  Start-Process chrome.exe -ArgumentList '--new-window', '--start-maximized', $report
+  Start-Sleep -Seconds 5
+  Save-Clip $reportName $reportSeconds
+
+  $n = 4
+  foreach ($page in $pages) {
+    $desktop.MinimizeAll()
+    Start-Sleep -Seconds 2
+    # A new window shows none of the other tabs.
+    Start-Process chrome.exe -ArgumentList '--new-window', '--start-maximized', $page
+    Start-Sleep -Seconds 10
+    Save-Clip "$n-page" 10
+    $n++
+  }
+
+  Get-ChildItem "$out/*.mp4" | Where-Object Name -ne 'demo.mp4' | Sort-Object Name |
+    ForEach-Object { "file '$($_.Name)'" } | Set-Content "$out/clips.txt" -Encoding ascii
+  & ffmpeg -y -loglevel error -f concat -safe 0 -i "$out/clips.txt" -c copy "$out/demo.mp4"
+  if ($LASTEXITCODE -ne 0) { throw "Joining the clips failed; they are still in $out." }
+  Write-Host "Demo video: $out/demo.mp4"
+}
+
+if ($Finish) {
+  $ProgressPreference = 'SilentlyContinue'
+  foreach ($page in $pages) {
+    try { Invoke-WebRequest $page -UseBasicParsing -TimeoutSec 20 | Out-Null }
+    catch { throw "Cannot load $page. Check Wi-Fi. Nothing was recorded." }
+  }
+  # Keep the first recording of each clip.
+  if (-not (Test-Path "$out/old")) {
+    New-Item -ItemType Directory -Path "$out/old" | Out-Null
+    Copy-Item "$out/*.mp4" "$out/old"
+  }
+  # 15 s keeps the video under 3 minutes with room for one more clip.
+  # The name sorts it after 3-report, the final dashboard.
+  Save-Ending '3-summary' 15
+  return
 }
 
 if ($Hours -le 0) {
@@ -96,30 +160,7 @@ try {
     }
   }
 
-  $shift = Read-Json 'state/shift.json'
-  $date = ([datetime]$shift.startedAt).ToLocalTime().ToString('yyyy-MM-dd')
-  Start-Process notepad.exe -ArgumentList "`"$root\runs\$date\morning-report.md`""
-  Start-Sleep -Seconds 5
-  Save-Clip '3-report' 25
-
-  $pages = @(
-    'https://github.com/shubhamsinalkar/expr-eval/pulls',
-    'https://sonarcloud.io/summary/overall?id=shubhamsinalkar_expr-eval'
-  )
-  $n = 4
-  foreach ($page in $pages) {
-    Start-Process $page
-    Start-Sleep -Seconds 10
-    Save-Clip "$n-page" 10
-    $n++
-  }
-
-  Get-ChildItem "$out/*.mp4" | Sort-Object Name | ForEach-Object { "file '$($_.Name)'" } |
-    Set-Content "$out/clips.txt" -Encoding ascii
-  & ffmpeg -y -loglevel error -f concat -safe 0 -i "$out/clips.txt" -c copy "$out/demo.mp4"
-  if ($LASTEXITCODE -ne 0) { throw "Joining the clips failed; they are still in $out." }
-
-  Write-Host "Demo video: $out/demo.mp4"
+  Save-Ending '3-report' 25
   if (-not $restarted) { Write-Warning 'No fix ran long enough, so there is no stop-and-restart clip.' }
 } finally {
   [void][Cobbler.Power]::SetThreadExecutionState([uint32]2147483648)
