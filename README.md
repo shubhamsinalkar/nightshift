@@ -43,6 +43,22 @@ Failure handling:
 - A rejected batch (reason `tests`, `behavior-change` or `error`) gets **one**
   retry at the end of the shift, with the other Fixer model.
 
+## Last overnight run
+
+22-23 December 2026, 6 hours, unattended. The log and the report are in
+[runs/2026-12-22/](runs/2026-12-22/).
+
+- **Kept:** 3 pull requests on the target
+  ([#3](https://github.com/shubhamsinalkar/expr-eval/pull/3),
+  [#4](https://github.com/shubhamsinalkar/expr-eval/pull/4),
+  [#5](https://github.com/shubhamsinalkar/expr-eval/pull/5)), 23 issues, each with
+  0 differences across 2,000 inputs and a passed quality gate.
+- **Skipped:** 3 batches the Scout advised against fixing.
+- **Rejected:** 2 batches, because the internet was off. A lost connection is
+  now waited out instead (see failure handling above).
+- **Restart:** the shift process was stopped on purpose in the middle of a fix
+  and resumed that batch.
+
 ## Architecture
 
 ```mermaid
