@@ -58,6 +58,11 @@ Failure handling:
   now waited out instead (see failure handling above).
 - **Restart:** the shift process was stopped on purpose in the middle of a fix
   and resumed that batch.
+- **Afterwards:** the 2 rejected batches were rerun on 23 December (21 minutes,
+  [runs/2026-12-23/](runs/2026-12-23/)). Both were kept
+  ([#6](https://github.com/shubhamsinalkar/expr-eval/pull/6),
+  [#7](https://github.com/shubhamsinalkar/expr-eval/pull/7)) with the same checks,
+  which makes 5 kept in total.
 
 ## Architecture
 
