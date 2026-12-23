@@ -28,7 +28,7 @@ This file is the source of truth for the build. It is written for Tirion, the co
 - Node 24, TypeScript (ESM), run with `tsx`. Tests: `vitest`. `npm run check` = `tsc --noEmit` + `vitest run`.
 - Omega: `@future-agi/omega-core` (plus `@future-agi/omega-sdk` / `@future-agi/omega-memory` only if needed). Install only `@future-agi/*` packages; the `@omega/*` names on npm belong to unrelated third parties.
 - Runs natively on **Windows 11** (PowerShell). Write cross-platform Node:
-  - The user's home path contains a space (`C:\Users\PRAFULLA NAIK\...`). Pass paths as separate `spawn` arguments with `shell: false`, never as strings joined into a shell command.
+  - The user's home path contains a space (`C:\Users\<your name>\...`). Pass paths as separate `spawn` arguments with `shell: false`, never as strings joined into a shell command.
   - Kill process trees with `taskkill /PID <pid> /T /F` on Windows and `process.kill(-pid)` elsewhere.
 - External CLIs, called with `child_process.spawn`: `git`, `gh` (already signed in), `tirion`, `npm`.
 - Secrets come from environment variables, listed in `.env.example`. Read `GROQ_API_KEY` and `GEMINI_API_KEY` from the environment. `.env` is git-ignored.
